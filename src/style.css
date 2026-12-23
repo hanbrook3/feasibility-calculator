@@ -18,7 +18,7 @@ main{display:grid;grid-template-columns:minmax(440px,5fr) minmax(480px,6fr);gap:
 .box input{border:0;background:none;width:100%;min-width:0;padding:7px 8px}.box i{font-style:normal;font-size:13px;color:#4b5563;padding-right:8px}
 .n{text-align:right}.bad{border-color:var(--red)!important;background:#fdeceb!important}
 .f select{width:100%;padding:7px 6px;border:1px solid var(--line);border-radius:4px;background:var(--paper)}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}
+.scroll{overflow-x:auto;position:relative}table{border-collapse:collapse;width:100%}
 .types{margin-bottom:8px;min-width:460px}.types th{font-size:13px;background:var(--tab);padding:4px}.types td{border:1px solid var(--line);background:var(--paper);padding:0}
 .types input,.types select{width:100%;border:0;background:none;padding:7px 6px}.types td:first-child{width:72px}.types td:last-child{width:54px}.types td button{border:0;padding:6px;font-size:13px;width:100%}.types ::placeholder{color:var(--pencil);font-style:italic}
 fieldset{border:1px solid var(--line);border-radius:4px;margin:12px 0 0;display:flex;flex-wrap:wrap;gap:4px 16px}legend,fieldset label{font-size:14px}fieldset input{margin-right:5px}
