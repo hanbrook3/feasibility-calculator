@@ -180,6 +180,15 @@ test('평형이 섞인 단지: 비교 단위가 정해지지 않았으면 큰 �
   const dis = (x) => chk(cars('경기도', '수원시', A, X, { disRatio: '3', p: { dis: String(x) } }), 'dis').st;
   assert.deepEqual([7, 8, 9].map(dis), ['ng', 'hold', 'ok']);
 });
+test('면적 추정: 소형 단지의 높은 벽체·코어 비율도 범위 안에 든다', () => {
+  const d = (ex, up, o = {}) => calc(make({ types: T([ex, 300, '']), up: String(up), farPlan: '900', bcrPlan: '90', ...o }));
+  const s = d(59, 25), b = d(84, 25), r = (x, y) => [x.lo / y, x.hi / y];
+  const within = (v, [lo, hi]) => assert.ok(lo < v && v < hi, `${v}: ${lo}~${hi}`);
+  within(0.12, r(s.wall, s.EX)); within(0.28, r(s.core, s.EX)); within(2.3, r(s.bldg, s.above.v / 25)); assert.ok(s.wall.v / s.EX > b.wall.v / b.EX && s.core.v / s.EX > b.core.v / b.EX);
+  // 실적 범위 밖이면 한도에 여유가 있어도 추정만으로 적합이라 하지 않는다. 면적을 넣으면 판정한다
+  assert.deepEqual([d(59, 25), d(39, 25), d(120, 25), d(84, 8)].map((x) => chk(x, 'far').st), ['est', 'hold', 'hold', 'hold']); assert.match(chk(d(39, 25), 'far').note, /평균 전용면적 39\.0㎡/);
+  assert.equal(chk(calc(make({ types: T([39, 300]), up: '25', farPlan: '900', a: { core: '4000', commUp: '100', commDn: '100' } })), 'far').st, 'ok');
+});
 test('관리지역·섬 지역 조건은 해당할 수 있을 때 비고에 나온다', () => {
   const note = (sido, si, zone, ap = '건축허가') => chk(cars(sido, si, ap, [[84, 100]], { zone }), 'park').note;
   const at = Object.entries(PARK).filter(([, v]) => v.area).map(([k]) => k.split('|')); assert.equal(at.length, 14);
@@ -273,6 +282,9 @@ test('승인 개요 대조', { skip: dir ? false : 'FEAS_FIXTURES 미지정' }, 
       for (const [k, v] of Object.entries(expect.sum)) assert.ok(Math.abs(got[k] - v) < 1e-4, `${k}: ${got[k]} ≠ ${v}`);
       expect.rows.forEach((r, i) => ['core', 'supply', 'etc', 'park', 'contract'].forEach((k) => assert.ok(Math.abs(d.rows[i][k] - r[k]) < 1e-4, `${r.name} ${k}: ${d.rows[i][k]} ≠ ${r[k]}`)));
       /* 승인 개요는 단지 전체 합계로 비교했다 */
+      // 면적을 비우고 추정해도 승인 값이 범위 안에 든다
+      const e = calc({ ...BLANK, ...input, types: input.types.map((t) => ({ ...t, wall: '' })), a: { ...BLANK.a, shopUp: input.a.shopUp, shopDn: input.a.shopDn }, p: { ...BLANK.p, ...input.p } });
+      for (const k of ['wall', 'core', 'mech', 'far', 'bcr', 'parkDn', 'above', 'below', 'total']) assert.ok(e[k].lo <= d[k].v && d[k].v <= e[k].hi, `${k}: ${d[k].v}, 추정 ${e[k].lo}~${e[k].hi}`);
       assert.equal(d.parkSplit?.lo ?? d.parkHousing, expect.parkHousing); assert.equal(calc({ ...BLANK, ...input, pkCmp: '합계', a: { ...BLANK.a, ...input.a }, p: { ...BLANK.p, ...input.p } }).parkHousing, expect.parkHousing); assert.ok(d.audit.every((a) => a.ok));
     });
   }

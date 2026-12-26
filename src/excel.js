@@ -158,8 +158,8 @@ export function buildWorkbook(inp, d, version) {
   d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, VERDICT[c.st], c.note || '', `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`, g.text || '조례 원문 확인필요']); });
   w2.addRow([]); line(['검산', '차이', '결과', '', '', '', ''], true);
   d.audit.forEach((x) => line([x.name, Number(x.diff.toFixed(6)), x.ok ? '일치' : '불일치', '', '', '', '']));
-  w2.addRow([]); line(['추정계수', '하한 ~ 기본 ~ 상한', '단위', '', '사업승인 완료 3개 단지 실적. 표본이 적어 초기 검토용', '', ''], true);
-  Object.values(EST).forEach((x) => line([x.label, x.v.join(' ~ '), x.unit, '', '', '', '']));
+  w2.addRow([]); line(['추정계수', '하한 ~ 기본 ~ 상한', '단위', '', '사업승인 완료 3개 단지와 전용 59㎡ 위주 단지 1곳의 실적에 여유를 더한 값. 표본이 적어 초기 검토용', '', ''], true);
+  Object.values(EST).forEach((x) => { line([x.small ? `${x.label} (60㎡ 초과)` : x.label, x.v.join(' ~ '), x.unit, '', '', '', '']); if (x.small) line([`${x.label} (60㎡ 이하)`, x.small.join(' ~ '), x.unit, '', '', '', '']); });
   w2.addRow([]); w2.addRow([`법령 확인일 ${LAW_CHECKED}, 조례 자료 확인일 ${d.basis.ordChecked || '없음'}, 주차장 조례 ${d.basis.park ? `${d.basis.park.name} ${d.basis.park.by || ''} (시행 ${d.basis.park.eff})` : '확인필요'}. 인허가 접수 시점의 법령·조례·지구단위계획 지침을 다시 확인하십시오.`]); w2.addRow([`규모검토 V${version}  개발자 : 최감용`]);
   w2.pageSetup = { orientation: 'landscape', paperSize: 8, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   return wb;
