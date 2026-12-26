@@ -82,15 +82,18 @@ const PARK_NOTE = {
   two: (n, why) => `${why || '주차장 조례의 강화기준이 사업계획승인 대상에도 적용되는지 확인필요'}${n ? ` (강화기준을 적용하면 약 ${n}대)` : ''}`,
 };
 
+/* 사업수지 입력 (finance.js) */
+export const BLANK_F = { price: '', rentPrice: '', shopPrice: '', land: '', build: '', design: '', sell: '', admin: '', loan: '', rate: '', months: '', fee: '', reserve: '', other: '',
+  landTax: '', buildTax: '', school: '', transRate: '', transStd: '', transCut: '' };
 export const BLANK = {
   approval: '사업계획승인', pkMin: '', pkMin60: '', pkMin30: '', pkMinOver: '', ordOk: false, pkCmp: '', disRatio: '', evRatio: '', openRatio: '', trafficArea: '', coreType: '계단실형',
   name: '', addr: '', sido: '', si: '', zone: '', zoneText: '', use: '공동주택(아파트) 및 부대복리시설', road: '', struct: '철근콘크리트', height: '',
   site: '', up: '', down: '',
   bcrPlan: '', farPlan: '', landPlanRatio: '', pkU85: '', pkO85: '', shopDenom: '', commFactor: '',
-  types: [{ id: 1, grp: '분양', name: '', ex: '', n: '', wall: '' }],
+  types: [{ id: 1, grp: '분양', name: '', ex: '', n: '', wall: '', price: '' }],
   a: { bldg: '', core: '', commUp: '', commDn: '', mech: '', parkDn: '', parkUp: '', shopUp: '', shopDn: '', farOut: '' },
   p: { park: '', parkShop: '', office: '', comm: '', land: '', roadW: '', guard: '', parkUpCars: '', dis: '', ev: '', stairs: '', stairs3: '', lift: '', liftArea: '', open: '' },
-  fac: {},
+  fac: {}, f: { ...BLANK_F },
 };
 
 const val = (raw, errs, label) => {

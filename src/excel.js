@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { LAW, LAW_CHECKED } from './law.js';
 import { EST } from './engine.js';
 import { groups } from './parking.js';
+import { FIN_CHECKED, NOT_INCLUDED, stdCost } from './finance.js';
 
 const HDR = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDD9C4' } };
 const FH = '나눔고딕 ExtraBold', FB = '나눔고딕', RED = 'FFC00000';
@@ -15,7 +16,7 @@ const each = (ws, rng, fn) => {
   const [a, b = a] = rng.split(':'), p = ws.getCell(a), q = ws.getCell(b);
   for (let r = p.row; r <= q.row; r++) for (let c = p.col; c <= q.col; c++) fn(ws.getCell(r, c), r, c, p, q);
 };
-export function buildWorkbook(inp, d, version) {
+export function buildWorkbook(inp, d, version, m) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('설계개요', { views: [{ showGridLines: false }] });
   const n = d.rows.length, r0 = 30, rt = r0 + n, end = rt + 1;
@@ -149,6 +150,8 @@ export function buildWorkbook(inp, d, version) {
   if (d.total.src === '추정' || d.bldg.src === '추정') { ws.getCell(`B${end}`).value = '※ 붉은 기울임 숫자는 추정값입니다. 인허가 도서에 쓰기 전에 실제 면적으로 바꾸십시오.'; ws.getCell(`B${end}`).font = { name: FB, size: 9, color: { argb: RED } }; }
   ws.pageSetup = { orientation: 'landscape', paperSize: 8, fitToPage: true, fitToWidth: 1, fitToHeight: 1, printArea: `A$2:X$${end}`, horizontalCentered: true, verticalCentered: true, margins: { left: 0.2362, right: 0.2362, top: 0.748, bottom: 0.748, header: 0.3, footer: 0.3 } };
 
+  if (m?.ready) financeSheet(wb, inp, d, m, r0, version);
+
   /* 검토내역: 판정과 근거 원문 */
   const w2 = wb.addWorksheet('검토내역');
   [16, 30, 26, 14, 40, 34, 90].forEach((w, i) => { w2.getColumn(i + 1).width = w; });
@@ -165,4 +168,49 @@ export function buildWorkbook(inp, d, version) {
   w2.addRow([]); w2.addRow([`법령 확인일 ${LAW_CHECKED}, 조례 자료 확인일 ${d.basis.ordChecked || '없음'}, 주차장 조례 ${d.basis.park ? `${d.basis.park.name} ${d.basis.park.by || ''} (시행 ${d.basis.park.eff})` : '확인필요'}. 인허가 접수 시점의 법령·조례·지구단위계획 지침을 다시 확인하십시오.`]); w2.addRow([`규모검토 V${version}  개발자 : 최감용`]);
   w2.pageSetup = { orientation: 'landscape', paperSize: 8, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   return wb;
+}
+
+/* 사업수지: 노란 칸을 고치면 매출·사업비·이익·민감도가 함께 바뀐다. 면적은 설계개요 시트를 참조한다 */
+function financeSheet(wb, inp, d, m, r0, version) {
+  const ws = wb.addWorksheet('사업수지', { views: [{ showGridLines: false }] }), { x, R, v } = m, M = '#,##0.00_);[Red]\\(#,##0.00\\)', INP = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF9D9' } };
+  [30, 16, 14, 16, 22, 16, 22, 21, 24].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+  const put = (a, val, o = {}) => { const c = ws.getCell(a); c.value = val; c.font = { name: FB, size: o.sz || 10, bold: !!o.b, ...(o.est ? { italic: true, color: { argb: RED } } : {}) }; c.alignment = { vertical: 'middle', horizontal: o.l ? 'left' : typeof val === 'string' ? 'center' : 'right', wrapText: !!o.w };
+    if (!o.free) c.border = ['left', 'right', 'top', 'bottom'].reduce((s, k) => ({ ...s, [k]: { style: 'thin' } }), {}); if (o.h) c.fill = HDR; if (o.in) c.fill = INP; if (o.f) c.numFmt = o.f; };
+  const F = (formula, result) => ({ formula, result }), head = (r, xs) => xs.forEach((t, i) => put(`${'ABCDEFGHI'[i]}${r}`, t, { h: 1, b: 1, w: 1 }));
+  const est = m.est, n = m.types.length, up = Number(String(inp.up).replace(/[,\s]/g, ''));
+  put('A1', '사업수지 검토 (일반 분양사업, 세전, 부가가치세 제외)', { sz: 14, b: 1, l: 1, free: 1 }); put('A2', '노란 칸이 입력값입니다. 면적은 ‘설계개요’ 시트를 참조합니다.', { l: 1, free: 1 });
+  head(4, ['타입', '구분', '세대수', '공급면적(㎡)', '분양가(만원/3.3㎡)', '매출(억원)', '표준건축비(천원/㎡)', '광역교통 부과율(%)', '부담금(경감 전, 억원)']);
+  const a = 5, z = 4 + n, t = z + 1;
+  m.types.forEach((k, i) => { const r = a + i, q = r0 + i, S = d.rows[i].supply, off = R.transRate === 0 || (k.rent && k.small), tt = m.transType(k), sd = off ? 0 : x.transStd ?? (up > 0 ? stdCost(up, k.t.ex) : 0), rate = sd ? (tt * 1e7) / sd : 0;
+    put(`A${r}`, k.name); put(`B${r}`, k.rent ? '임대' : '분양'); put(`C${r}`, F(`설계개요!D${q}`, k.n), { f: '#,##0' }); put(`D${r}`, F(`설계개요!N${q}`, S), { f: '#,##0.0000', est }); put(`E${r}`, k.price, { in: 1, f: '#,##0' });
+    put(`F${r}`, F(`C${r}*D${r}*0.3025*E${r}/10000`, (k.n * S * 0.3025 * k.price) / 1e4), { f: M, est }); put(`G${r}`, sd, { in: 1, f: '#,##0.0' }); put(`H${r}`, Number(rate.toFixed(6)), { in: 1, f: '0.00' }); put(`I${r}`, F(`C${r}*D${r}*G${r}*H${r}/100/100000`, k.n * S * tt), { f: M, est }); });
+  const trans0 = m.types.reduce((s, k, i) => s + k.n * d.rows[i].supply * m.transType(k), 0);
+  put(`A${t}`, '합계', { h: 1, b: 1 }); put(`B${t}`, '', { h: 1 }); put(`C${t}`, F(`SUM(C${a}:C${z})`, d.N), { h: 1, b: 1, f: '#,##0' }); put(`D${t}`, '', { h: 1 }); put(`E${t}`, '', { h: 1 }); put(`F${t}`, F(`SUM(F${a}:F${z})`, v.sale + v.rentSale), { h: 1, b: 1, f: M }); put(`G${t}`, '', { h: 1 }); put(`H${t}`, '', { h: 1 }); put(`I${t}`, F(`SUM(I${a}:I${z})`, trans0), { h: 1, b: 1, f: M });
+
+  let r = t + 2; const at = {};
+  const note = (q, s) => { ws.mergeCells(`E${q}:I${q}`); put(`E${q}`, s || '', { l: 1, w: 1 }); ws.getRow(q).height = Math.max(18, Math.ceil((s || '').length / 48) * 15); };
+  const row = (key, name, val, unit, fx, res, memo, o = {}) => { at[key] = r; put(`A${r}`, name, { l: 1, ...o }); put(`B${r}`, val ?? '', { in: val !== null && val !== undefined && typeof val !== 'object', f: '#,##0.####' }); put(`C${r}`, unit || ''); put(`D${r}`, F(fx, res), { f: o.pct ? '0.00"%"' : M, b: o.b, est: m.get({ rent: 'rentSale', shop: 'shopSale', rev: 'revenue' }[key] || key).src === '추정', h: o.h }); note(r, memo); r += 1; };
+  head(r, ['항목', '적용값', '단위', '금액(억원)', '근거와 비고']); ws.mergeCells(`E${r}:I${r}`); r += 1;
+  const ref = (k) => { const q = m.rates.find((y) => y.k === k); return `${q.own ? '직접 입력. ' : ''}${q.ref}${q.note ? `. ${q.note}` : ''}`; };
+  row('sale', '아파트 분양', null, '', `SUMIF(B${a}:B${z},"분양",F${a}:F${z})`, v.sale); row('rent', '임대주택 매각', null, '', `SUMIF(B${a}:B${z},"임대",F${a}:F${z})`, v.rentSale);
+  row('shop', '근생 분양', x.shopPrice || 0, '만원/3.3㎡', `(설계개요!P25+설계개요!R25)*0.3025*B${r}/10000`, v.shopSale, '근생 연면적(지상+지하) 기준');
+  row('rev', '매출', null, '', `SUM(D${at.sale}:D${at.shop})`, v.revenue, '', { h: 1, b: 1 });
+  const c0 = r, miss = (k) => (x[k] === null ? '넣지 않음' : '');
+  row('land', '토지비', x.land, '억원', `B${r}`, v.land); row('landTax', '토지 취득세 등', R.landTax, '%', `D${at.land}*B${r}/100`, v.landTax, ref('landTax'));
+  row('build', '공사비', x.build, '만원/3.3㎡', `설계개요!D15*0.3025*B${r}/10000`, v.build, '전체연면적 기준'); row('design', '설계·감리비', x.design || 0, '억원', `B${r}`, v.design, miss('design')); row('reserve', '예비비', x.reserve || 0, '%', `D${at.build}*B${r}/100`, v.reserve, miss('reserve') || '공사비 대비');
+  row('buildTax', '건물 취득세 등', R.buildTax, '%', `(D${at.build}+D${at.design})*B${r}/100`, v.buildTax, `과세표준은 공사비와 설계·감리비로 계산(건설자금이자 등은 따로 확인). ${ref('buildTax')}`); row('school', '학교용지부담금', R.school, '%', `D${at.sale}*B${r}/100`, v.school, ref('school'));
+  row('trans', '광역교통시설부담금', R.transCut, '% 경감', `I${t}*(1-B${r}/100)`, v.trans, `${ref('transRate').replace(/\.$/, '')}. ${ref('transCut')}. 도로·철도 비용 부담에 따른 공제액은 빼지 않음`); row('sell', '판매비', x.sell || 0, '%', `D${at.rev}*B${r}/100`, v.sell, miss('sell') || '매출 대비'); row('admin', '일반관리비', x.admin || 0, '억원', `B${r}`, v.admin, miss('admin'));
+  const L = r + 6 + 2; // 대출 조건 표의 시작 행
+  row('interest', '대출 이자', null, '', `B${L}*B${L + 1}*B${L + 2}/1200`, v.interest, '아래 대출 조건. 전액을 전 기간 쓴 것으로 계산'); row('fee', '대출 수수료', x.fee || 0, '%', `B${L}*B${r}/100`, v.fee, miss('fee')); row('other', '그 밖의 비용', x.other || 0, '억원', `B${r}`, v.other, miss('other'));
+  row('cost', '사업비', null, '', `SUM(D${c0}:D${at.other})`, v.cost, '', { h: 1, b: 1 }); row('profit', '이익(세전)', null, '', `D${at.rev}-D${at.cost}`, v.profit, est ? `면적 추정 범위에 따른 이익 ${m.get('profit').lo.toFixed(1)} ~ ${m.get('profit').hi.toFixed(1)}억원` : '', { h: 1, b: 1 });
+  row('margin', '매출 대비 이익률', null, '', `D${at.profit}/D${at.rev}*100`, v.margin, '', { pct: 1 }); r = L;
+  put(`A${L}`, '대출금', { l: 1 }); put(`B${L}`, x.loan || 0, { in: 1, f: '#,##0.##' }); put(`C${L}`, '억원'); put(`A${L + 1}`, '대출 금리', { l: 1 }); put(`B${L + 1}`, x.rate || 0, { in: 1, f: '0.00' }); put(`C${L + 1}`, '%'); put(`A${L + 2}`, '대출 기간', { l: 1 }); put(`B${L + 2}`, x.months || 0, { in: 1, f: '0' }); put(`C${L + 2}`, '개월');
+  r = L + 4;
+  const D = (k) => `$D$${at[k]}`, B = (k) => `$B$${at[k]}`;
+  if (v.even !== null) { put(`A${r}`, '손익분기 분양가(평균)', { l: 1 }); put(`B${r}`, F(`${D('sale')}*10000/(SUMPRODUCT((B${a}:B${z}="분양")*C${a}:C${z}*D${a}:D${z})*0.3025)*(1-${D('profit')}/(${D('sale')}*(1-${B('sell')}/100-${B('school')}/100)))`, v.even), { f: '#,##0', b: 1, est }); put(`C${r}`, '만원/3.3㎡'); r += 2; }
+  put(`A${r}`, '분양가(아래로)와 공사비(옆으로)가 바뀔 때 이익(억원)', { b: 1, l: 1, free: 1 }); r += 1; const h = r; put(`A${h}`, '분양가 / 공사비', { h: 1, b: 1 }); m.sens.step.forEach((s, j) => put(`${'BCDEF'[j]}${h}`, s / 100, { h: 1, b: 1, f: '+0%;-0%;0%' }));
+  m.sens.step.forEach((s, i) => { const q = h + 1 + i; put(`A${q}`, s / 100, { h: 1, b: 1, f: '+0%;-0%;0%' }); m.sens.step.forEach((_, j) => { const c = 'BCDEF'[j];
+    put(`${c}${q}`, F(`${D('profit')}+${D('sale')}*$A${q}*(1-${B('sell')}/100-${B('school')}/100)-${D('build')}*${c}$${h}*(1+${B('reserve')}/100+${B('buildTax')}/100)`, m.sens.rows[i][j]), { f: M, est }); }); });
+  r = h + 7; [m.skipped.length ? `넣지 않은 비용: ${m.skipped.map(([k]) => k).join(', ')}. 이익이 실제보다 크게 나옵니다.` : '', NOT_INCLUDED, est ? '붉은 기울임 숫자는 추정 면적에 따른 값입니다.' : '', `세율·부담금 확인일 ${FIN_CHECKED}. 초기 검토용이며, 세액과 부담금은 관할 관청에 확인하십시오. 규모검토 V${version}  개발자 : 최감용`].filter(Boolean).forEach((s) => { ws.mergeCells(`A${r}:I${r}`); put(`A${r}`, s, { l: 1, w: 1, free: 1 }); ws.getRow(r).height = Math.ceil(s.length / 90) * 15 + 3; r += 1; });
+  ws.pageSetup = { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } };
 }
