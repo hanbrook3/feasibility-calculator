@@ -2,6 +2,7 @@
 import ExcelJS from 'exceljs';
 import { LAW, LAW_CHECKED } from './law.js';
 import { EST } from './engine.js';
+import { groups } from './parking.js';
 
 const HDR = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDD9C4' } };
 const FH = '나눔고딕 ExtraBold', FB = '나눔고딕', RED = 'FFC00000';
@@ -66,15 +67,21 @@ export function buildWorkbook(inp, d, version) {
   put('B20:B26', '주\n차\n대\n수', 'H', { wrap: true }); put('C20', '용도', 'H'); put('D20:H20', '설치기준'); put('I20:J20', '법정주차대수', 'C', { shrink: true }); put('K20:L20', '계획주차대수');
   put('C21:C24', '공동주택', 'H'); put('D21:E21', '세대기준');
   /* 세대기준 = 구간별 세대당 대수. 규정의 세대당 하한(1대, 60㎡ 이하 0.7대)도 함께 비교한다 */
-  const bandF = ({ t, r }) => { const b = pt.band(t.ex), x = b.per ? `${b.plus ? `${b.plus}+` : ''}${b.gfa ? `(N${r}+P${r})` : `G${r}`}*${b.k || 1}/${b.per}` : ''; return `D${r}*${x ? (b.r ? `MAX(${b.r},${x})` : `(${x})`) : b.r || 0}`; };
-  const floorF = j(refs, ({ t, r }) => `D${r}*${pt.floor(t.ex)}`), bandsF = j(refs, bandF);
+  const perF = (b, r) => (b.per ? `${b.plus ? `${b.plus}+` : ''}${b.gfa ? `(N${r}+P${r})` : `G${r}`}*${b.k || 1}/${b.per}` : '');
+  const bandF = ({ t, r }) => {
+    const b = pt.band(t.ex), xs = [perF(b, r), pt.each && pt.coef(t.ex) ? `G${r}/${pt.coef(t.ex)}` : ''].filter(Boolean), min = Math.max(b.r || 0, pt.each ? pt.floor(t.ex) : 0);
+    return `D${r}*${xs.length ? `MAX(${[min, ...xs].join(',')})` : min}`;
+  };
+  /* 구간 합계로 비교하는 조례는 구간마다 세대당 합계와 면적당 합계 중 큰 값을 고른다 */
+  const sumF = () => groups(refs.map((x) => ({ ...x, ex: x.t.ex })), pt).map(([b, g]) => { const a = j(g, ({ r }) => `D${r}*${b.r || 0}`); return b.per ? `MAX(${a},${j(g, ({ r }) => `D${r}*(${perF(b, r)})`)})` : a; }).join('+');
+  const floorF = j(refs, ({ t, r }) => `D${r}*${pt.floor(t.ex)}`), bandsF = pt.sum ? sumF() : j(refs, bandF);
   const bandText = [...new Set(refs.map(({ t }) => { const b = pt.band(t.ex); return `${t.ex}㎡: ${[b.r || pt.floor(t.ex) ? `${Math.max(b.r || 0, pt.mult > 1 ? 0 : pt.floor(t.ex))}대` : '', b.per ? `${b.plus ? `${b.plus}+` : ''}1/${Number((b.per / (b.k || 1)).toFixed(2))}` : ''].filter(Boolean).join(', ')}`; }))];
   put('F21:H21', bandText.length > 2 ? '구간별 (검토내역 참조)' : bandText.join('\n'), 'C', { sz: 7, wrap: true });
   put('I21:J21', d.parkUnit === null ? NEED : F(pt.law && pt.mult === 1 ? `MAX(${bandsF},${floorF})` : bandsF, d.parkUnit), 'C', { fmt: '#,##0.0' });
   put('D22:E22', '면적기준'); put('F22:H22', pt.byArea ? `85㎡이하 1/${pt.u85 ?? '?'}\n초과 1/${pt.o85 ?? '?'}` : pt.gfa ? `시설면적 1/${pt.gfa}` : '해당 없음', 'C', { sz: 8, wrap: true });
   const areaF = pt.byArea ? j(refs, ({ t, r }) => (pt.coef(t.ex) ? `D${r}*G${r}/${pt.coef(t.ex)}` : '0')) : pt.gfa ? j(refs, ({ r }) => `D${r}*(N${r}+P${r})/${pt.gfa}`) : '';
   put('I22:J22', d.parkArea === null ? (d.parkHousing === null ? NEED : '-') : F(areaF, d.parkArea), 'C', { fmt: '#,##0.0' });
-  put('D23:E23', '적용'); put('F23:H23', pt.mult > 1 ? `면적기준 ×${pt.mult}, 올림` : '큰 값, 끝수 올림', 'C', { sz: 9 }); put('I23:J23', d.basis.parkState === 'sure' ? null : '조례 확인필요', 'C', { sz: 9, shrink: true });
+  put('D23:E23', '적용'); put('F23:H23', pt.mult > 1 ? `면적기준 ×${pt.mult}, 올림` : pt.each ? '세대마다 큰 값, 올림' : '큰 값, 끝수 올림', 'C', { sz: 9 }); put('I23:J23', d.basis.parkState === 'sure' ? null : '조례 확인필요', 'C', { sz: 9, shrink: true });
   put('D24:H24', '소 계'); put('I24:J24', d.parkHousing === null ? NEED : F(pt.mult > 1 ? `ROUNDUP(ROUND(MAX(I21,ROUNDUP(ROUND(MAX(I22,${floorF}),6),0)*${pt.mult}),6),0)` : 'ROUNDUP(ROUND(MAX(I21:J22),6),0)', d.parkHousing), 'C', { fmt: CAR });
   put('K21:L23', plan(d.parkPlanHousing), 'C', { fmt: CAR }); put('K24:L24', d.parkPlanHousing === null ? null : F(`"(세대당 "&TEXT(K21/D${rt},"0.00")&"대)"`, `(세대당 ${(d.parkPlanHousing / d.N).toFixed(2)}대)`));
   const den = d.basis.den.v, shop = d.shopUp.v + d.shopDn.v;
