@@ -102,18 +102,90 @@ test('사업계획승인: 주택 조례의 강화기준', () => {
 });
 test('조례나 적용 여부를 확인하지 못했으면 충분해 보여도 적합으로 판정하지 않는다', () => {
   const s = (sido, si, approval, park, o = {}) => chk(cars(sido, si, approval, [[84, 100]], { ...o, p: { park: String(park) } }), 'park').st;
-  assert.equal(s('서울특별시', '강남구', '건축허가', 500), 'hold');
-  assert.equal(s('서울특별시', '강남구', '건축허가', 500, { ordOk: true }), 'ok');
-  assert.equal(s('경상남도', '창녕군', '건축허가', 500), 'hold');
-  assert.equal(s('경기도', '파주시', '사업계획승인', 500), 'hold');
+  assert.equal(s('전남광주통합특별시', '북구', '사업계획승인', 500), 'hold');
+  assert.equal(s('전남광주통합특별시', '북구', '사업계획승인', 500, { ordOk: true }), 'ok');
+  // 조례에 공동주택 기준이 없어 해석으로 계산하는 곳: 계획대수가 아무리 많아도 보류. 관할에 확인했으면 판정한다
+  for (const [a, b] of [['경상남도', '창녕군'], ['경상북도', '문경시'], ['충청남도', '부여군']]) {
+    assert.equal(s(a, b, '건축허가', 500), 'hold', b); assert.equal(s(a, b, '건축허가', 500, { ordOk: true }), 'ok', b);
+  }
+  assert.equal(s('경기도', '파주시', '사업계획승인', 500), 'ok');
+  assert.equal(s('제주특별자치도', '제주시', '사업계획승인', 500), 'ok');
   assert.equal(s('경기도', '파주시', '사업계획승인', 99), 'ng');
   assert.equal(s('경기도', '파주시', '사업계획승인', 99, { ordOk: true }), 'ng');
   assert.equal(s('경기도', '김포시', '사업계획승인', 100), 'ok');
   // 어느 기준인지 모르는 곳: 둘 다 넘으면 적합, 사이면 보류. 강화 계산식 자체가 미확인이면 항상 보류
   assert.deepEqual([99, 120, 140].map((n) => s('강원특별자치도', '강릉시', '사업계획승인', n)), ['ng', 'hold', 'ok']);
-  assert.equal(s('경상북도', '경산시', '사업계획승인', 500), 'hold');
+  assert.deepEqual([99, 100, 149, 150].map((n) => s('세종특별자치시', '', '건축허가', n)), ['ng', 'hold', 'hold', 'ok']); // 예정지역이면 세대당 1.5대
+  assert.equal(s('전북특별자치도', '정읍시', '사업계획승인', 500), 'hold');
+  // 조례 값이 규정의 강화 한도를 넘는 곳: 규정에도 못 미치면 부적합, 조례 값과의 사이는 보류
+  for (const [a, b, n] of [['경기도', '수원시', 140], ['경기도', '이천시', 140], ['경기도', '여주시', 130], ['강원특별자치도', '양양군', 150]]) {
+    assert.deepEqual([99, 100, n - 1, n].map((x) => s(a, b, '사업계획승인', x)), ['ng', 'hold', 'hold', 'ok'], b);
+    assert.match(chk(cars(a, b, '사업계획승인', [[84, 100]]), 'park').req, /확인필요/); assert.match(chk(cars(a, b, '사업계획승인', [[84, 100]]), 'park').note, /강화 한도/);
+  }
   // 조례 값을 직접 넣으면 그 값으로 판정한다
   assert.deepEqual([119, 120].map((n) => s('서울특별시', '강남구', '건축허가', n, { pkMin: '1.2' })), ['ng', 'ok']);
+});
+test('법규검토 엔진 대조로 바뀐 지역', () => {
+  const n = (sido, si, ap, ...t) => cars(sido, si, ap, t).parkHousing, st = (sido, si, park, t, o = {}) => chk(cars(sido, si, '사업계획승인', t, { ...o, p: { park: String(park) } }), 'park').st;
+  assert.equal(n('경상북도', '경산시', '사업계획승인', [84, 100]), 120); assert.equal(n('경상북도', '경산시', '사업계획승인', [59, 100]), 105);
+  assert.equal(n('경상북도', '경산시', '사업계획승인', [130, 100]), 200); // 130/65
+  assert.deepEqual([119, 120].map((x) => st('경상북도', '경산시', x, [[84, 100]])), ['ng', 'ok']);
+  assert.equal(n('서울특별시', '강남구', '건축허가', [29, 10], [59, 10], [84, 10]), 27); // 평형마다 7+8+12=27. 합계끼리면 규정 산정값 7+7+10=24와 조례 세대당 5+8+10=23 중 24
+  assert.equal(n('전남광주통합특별시', '영광군', '사업계획승인', [59, 100], [84, 100], [120, 10]), 240); // 105+120+14.1
+  assert.equal(n('전남광주통합특별시', '영광군', '건축허가', [84, 100]), 150);
+  assert.equal(n('충청북도', '영동군', '건축허가', [84, 100]), 100);
+  // 나주: 면적기준 적용 여부 미확인. 큰 값으로 계산하고 두 값 사이는 보류. 85㎡ 이하만이면 결과가 같아 확정
+  const nj = (park, ex) => chk(cars('전남광주통합특별시', '나주시', '건축허가', [[ex, 100]], { p: { park: String(park) } }), 'park');
+  assert.equal(n('전남광주통합특별시', '나주시', '건축허가', [114, 100]), 152);
+  assert.deepEqual([99, 100, 151, 152].map((x) => nj(x, 114).st), ['ng', 'hold', 'hold', 'ok']); assert.match(nj(100, 114).req, /확인필요/);
+  assert.deepEqual([99, 100].map((x) => nj(x, 84).st), ['ng', 'ok']); assert.doesNotMatch(nj(100, 84).req, /확인필요/);
+  // 작은 평형과 큰 평형이 섞여도 큰 평형 몫이 빠지지 않는다
+  for (const [a, b] of [['충청북도', '음성군'], ['충청북도', '진천군'], ['경상북도', '구미시']]) assert.equal(n(a, b, '건축허가', [59, 100], [84, 100]), 200, b);
+  assert.equal(n('경상북도', '안동시', '건축허가', [84, 100], [130, 100]), 294); // 120 + 13,000/75=173.3
+  assert.equal(n('전남광주통합특별시', '고흥군', '건축허가', [84, 100], [130, 100]), 253); // 100 + 13,000/85=152.9
+  for (const [k, v] of Object.entries(PARK)) for (const r of [v.permit, v.apr, v.aprAlt, v.permitAlt]) if (r?.bands && (!r.base || r.base === 'law')) assert.ok(!r.bands.at(-1).to && !r.bands.at(-1).lt, `${k}: 마지막 구간이 열려 있어야 한다`);
+  // 영광: 구간마다 면적기준 합계와 세대기준 합계 중 큰 값을 더한다
+  assert.equal(n('전남광주통합특별시', '영광군', '건축허가', [84, 100], [135, 100]), 309); assert.equal(n('전남광주통합특별시', '영광군', '사업계획승인', [84, 100], [135, 100]), 279);
+  assert.equal(n('전남광주통합특별시', '영광군', '건축허가', [90, 100], [170, 100]), 350); // 평형마다 150+200. 구간 합계면 26,000/85=305.9 → 306
+  // 충남: 60㎡ 이하가 있을 때만 도 주택 조례의 1.0대 원칙이 문제 된다
+  assert.deepEqual([69, 70, 99, 100].map((x) => st('충청남도', '천안시', x, [[59, 100]])), ['ng', 'hold', 'hold', 'ok']);
+  assert.deepEqual([99, 100].map((x) => st('충청남도', '천안시', x, [[84, 100]])), ['ng', 'ok']);
+  // 제주: 지역구분에 따라 달라지는 사이 값은 보류. 95㎡×100: 다목 9,500/75=127, 라목 9,500/85=112
+  assert.deepEqual([111, 112, 126, 127].map((x) => st('제주특별자치도', '제주시', x, [[95, 100]])), ['ng', 'hold', 'hold', 'ok']);
+  // 근생이 있는데 근생 주차 조례를 확인하지 못했으면 보류
+  const shop = { a: { shopUp: '1000' } };
+  assert.equal(chk(cars('경기도', '평택시', '사업계획승인', [[84, 100]], { ...shop, p: { park: '500', parkShop: '10' } }), 'park').st, 'hold');
+  assert.equal(chk(cars('경기도', '김포시', '사업계획승인', [[84, 100]], { ...shop, p: { park: '500', parkShop: '10' } }), 'park').st, 'ok');
+});
+test('평형이 섞인 단지: 비교 단위가 정해지지 않았으면 큰 값으로 계산하고 두 값 사이는 보류', () => {
+  const A = '건축허가', B = '사업계획승인', J = '전남광주통합특별시', X = [[59, 100], [135, 100]], Y = [[90, 100], [135, 100]], Z = [[86, 100], [99, 100]];
+  for (const [a, b, ap, t, lo, hi] of [
+    ['경상남도', '하동군', A, [[29, 9], [100, 8]], 15, 17], ['충청북도', '음성군', A, X, 213, 259], ['경상북도', '구미시', A, X, 243, 280], ['강원특별자치도', '철원군', A, X, 240, 249], ['경기도', '양주시', A, X, 263, 293],
+    ['경기도', '이천시', A, X, 293, 333], ['경기도', '이천시', A, Y, 322, 333], ['경기도', '포천시', A, [[86, 100], [135, 100]], 316, 323], ['충청북도', '청주시', A, Y, 375, 395], ['충청남도', '아산시', A, Y, 358, 385], ['충청남도', '당진시', A, Z, 309, 315],
+    [J, '영광군', A, Y, 300, 309], ['경기도', '수원시', A, X, 263, 293], ['대구광역시', '중구', A, X, 263, 293], ['경상남도', '김해시', A, X, 243, 280], ['경상남도', '김해시', B, X, 243, 250], ['충청북도', '제천시', A, Z, 247, 252], ['전북특별자치도', '남원시', A, Z, 247, 252],
+    ['경기도', '고양시', A, [[84, 100], [135, 100]], 292, 293], [J, '광양시', A, X, 243, 250], ['경상북도', '경산시', B, X, 282, 313], ['경기도', '수원시', B, X, 263, 313]]) {
+    const at = (x, o = {}) => chk(cars(a, b, ap, t, { p: { park: String(x) }, ...o }), 'park'), d = cars(a, b, ap, t);
+    assert.deepEqual([d.parkSplit.lo, d.parkHousing, ...[lo - 1, lo, hi - 1, hi].map((x) => at(x).st)], [lo, hi, 'ng', 'hold', 'hold', 'ok'], `${b} ${ap}`);
+    assert.match(at(lo).req, new RegExp(`합계끼리 비교하면 ${lo}대, 확인필요`)); assert.match(at(lo).note, /정한 문구가 없음/);
+    // 허가권자에게 비교 방식을 확인했으면 그 값으로 확정한다
+    if (!chk(d, 'park').note.includes('강화 한도')) assert.deepEqual([at(lo - 1, { pkCmp: '합계' }).st, at(lo, { pkCmp: '합계' }).st, at(hi - 1, { pkCmp: '평형' }).st], ['ng', 'ok', 'ng'], `${b} 확인`);
+  }
+  // 단지 전체 합계로 비교한다고 적은 조례는 한 값으로 확정
+  for (const [a, b, n] of [['경기도', '의정부시', 292], ['경기도', '부천시', 292], ['경기도', '동두천시', 292], [J, '순천시', 287], ['경기도', '안양시', 263], ['경기도', '의왕시', 263]]) {
+    const d = cars(a, b, A, X); assert.equal(d.parkHousing, n, b); assert.equal(d.parkSplit, null, b);
+  }
+  // 한 평형이면 어느 지역이든 두 방식이 같다
+  for (const [a, l] of Object.entries(SIDO_SGG)) for (const b of l) for (const ap of [A, B]) for (const ex of [29, 59, 84, 101, 135]) assert.equal(cars(a, b, ap, [[ex, 100]]).parkSplit, null, `${a} ${b} ${ap} ${ex}`);
+  // 장애인전용 주차: 작은 쪽 법정대수로도 모자랄 때만 부적합. 263×3%=7.9→8, 293×3%=8.8→9
+  const dis = (x) => chk(cars('경기도', '수원시', A, X, { disRatio: '3', p: { dis: String(x) } }), 'dis').st;
+  assert.deepEqual([7, 8, 9].map(dis), ['ng', 'hold', 'ok']);
+});
+test('관리지역·섬 지역 조건은 해당할 수 있을 때 비고에 나온다', () => {
+  const note = (sido, si, zone, ap = '건축허가') => chk(cars(sido, si, ap, [[84, 100]], { zone }), 'park').note;
+  const at = Object.entries(PARK).filter(([, v]) => v.area).map(([k]) => k.split('|')); assert.equal(at.length, 14);
+  for (const [a, b] of at) assert.deepEqual(['', '기타', '2종일반', '준주거'].map((z) => /관리지역/.test(note(a, b, z))), [true, true, false, false], b);
+  for (const z of ['', '기타', '1종일반', '2종일반', '3종일반', '준주거']) assert.match(note('전남광주통합특별시', '신안군', z), /섬 지역/);
+  assert.doesNotMatch(note('강원특별자치도', '양구군', '기타', '사업계획승인'), /관리지역/); // 근생 없는 승인 대상은 규정 제27조만 적용
 });
 test('주차 자료: 형식과 지역 이름', () => {
   const S = Object.fromEntries(Object.entries(SIDO_SGG));
@@ -140,9 +212,14 @@ test('장애인전용·전기차 주차', () => {
   assert.equal(chk(cars('경기도', '파주시', '건축허가', [[84, 100]], { p: { dis: '3' } }), 'dis').st, 'ng');
   assert.equal(chk(g({}, 9), 'dis').st, 'na');
   assert.equal(chk(g({}, 99), 'ev').st, 'na');
-  const e = (ev, o = {}) => chk(g({ p: { park: '130', ev }, ...o }), 'ev').st; // 130×5%=6.5 → 7
-  assert.deepEqual([e(''), e('6'), e('7'), e('7', { evRatio: '5' })], ['need', 'ng', 'hold', 'ok']);
+  const e = (ev, park = '130') => chk(g({ p: { park, ev } }), 'ev').st; // 130×5%=6.5 → 7, 128×5%=6.4 → 6 (반올림)
+  assert.deepEqual([e(''), e('6'), e('7'), e('5', '128'), e('6', '128')], ['need', 'ng', 'ok', 'ng', 'ok']);
   assert.ok(g({ evRatio: '3' }).errs.some((x) => /전기차/.test(x)));
+});
+test('주민공동시설: 조례 가감률을 모르면 가감 범위 안에서는 보류', () => {
+  const g = (comm, o = {}) => chk(calc(make({ types: T([84, 100]), ...o, p: { comm } })), 'comm').st; // 100세대 × 2.5 = 250㎡, 187.5~312.5
+  assert.deepEqual(['187', '187.5', '250', '312', '312.5'].map((x) => g(x)), ['ng', 'hold', 'hold', 'hold', 'ok']);
+  assert.deepEqual(['249', '250'].map((x) => g(x, { commFactor: '100' })), ['ng', 'ok']);
 });
 test('승강기: 계단실형·복도형·22층', () => {
   const l = (o, n = 100, ap = '사업계획승인') => chk(cars('경기도', '김포시', ap, [[84, n]], o), 'lift');
@@ -152,17 +229,26 @@ test('승강기: 계단실형·복도형·22층', () => {
   assert.match(l({ up: '22', p: { stairs: '4', stairs3: '2' } }).req, /^6대/);
   assert.deepEqual([100, 179, 180, 260].map((n) => parseInt(l({ coreType: '복도형' }, n).req, 10)), [1, 1, 2, 3]);
   assert.equal(l({ p: { stairs: '4', lift: '9' } }, 100, '건축허가').st, 'hold');
+  // 건축허가: 거실면적 3,000㎡까지 1대, 넘는 3,000㎡마다 1대. 16인승 이상은 2대로 보므로 절반에 못 미칠 때만 부적합
+  const q = (liftArea, lift) => l({ p: { liftArea, lift } }, 100, '건축허가');
+  assert.deepEqual(['3000', '3001', '6000', '6001'].map((x) => parseInt(q(x, '').req, 10)), [1, 2, 2, 3]);
+  assert.deepEqual(['1', '2', '3'].map((x) => q('6001', x).st), ['ng', 'hold', 'hold']);
 });
 test('공개공지·교통영향평가·친환경주택', () => {
   const g = (o) => calc(make({ types: T([84, 100]), a: { ...FULL, shopUp: '0' }, ...o }));
   assert.equal(chk(g({}), 'open').st, 'na'); assert.equal(chk(g({ a: FULL }), 'open').st, 'hold');
   assert.deepEqual(['499', '500'].map((x) => chk(g({ openRatio: '5', p: { open: x } }), 'open').st), ['ng', 'ok']);
-  const big = (parkDn, z) => chk(g({ trafficArea: z, a: { ...FULL, shopUp: '0', parkDn } }), 'traffic').st;
+  const big = (parkDn, z) => chk(g({ sido: '경기도', si: '김포시', trafficArea: z, a: { ...FULL, shopUp: '0', parkDn } }), 'traffic').st;
   const rest = g({}).total.v - 9000, at = (n) => String(n - rest);
-  assert.deepEqual([big(at(59999), '정비지역'), big(at(60000), '정비지역'), big(at(60000), '교통권역'), big(at(90000), '교통권역'), big(at(60000), ''), big(at(200000), '해당 없음')], ['na', 'duty', 'na', 'duty', 'hold', 'na']);
-  // 복합용도: 아파트 54,000/60,000 + 근생 1,200/12,000 = 1.0
-  const mix = (sh) => { const b = { ...FULL, shopUp: String(sh) }, r = g({ a: b }).total.v - 9000 - sh; return chk(g({ trafficArea: '정비지역', a: { ...b, parkDn: String(54000 - r) } }), 'traffic').st; };
-  assert.deepEqual([mix(1200), mix(1199)], ['duty', 'na']);
+  // 경기 조례: 1권역 36,000 / 2권역 50,000 / 3권역 90,000. 김포는 읍·동 1권역, 면 2권역
+  assert.deepEqual([big(at(35999), '읍·동'), big(at(36000), '읍·동'), big(at(49999), '면'), big(at(50000), '면'), big(at(40000), ''), big(at(50000), ''), big(at(35999), ''), big(at(200000), '해당 없음')], ['na', 'duty', 'na', 'duty', 'hold', 'duty', 'na', 'na']);
+  const at2 = (sido, si, n, z = '') => { const o = { sido, si, trafficArea: z, a: { ...FULL, shopUp: '0' } }, r = g(o).total.v - 9000; return chk(g({ ...o, a: { ...o.a, parkDn: String(n - r) } }), 'traffic').st; };
+  assert.deepEqual([at2('경기도', '여주시', 89999, '면'), at2('경기도', '여주시', 90000, '면'), at2('대전광역시', '서구', 35999), at2('대전광역시', '서구', 36000), at2('부산광역시', '동구', 50000)], ['na', 'duty', 'na', 'duty', 'duty']);
+  // 시·도 조례를 확인하지 못한 곳: 법령 규모의 절반 미만이면 대상 아님, 그 위는 보류
+  assert.deepEqual([29999, 30000, 59999, 60000].map((n) => at2('충청남도', '천안시', n, '정비지역')), ['na', 'hold', 'hold', 'duty']);
+  // 복합용도(1권역): 아파트 32,400/36,000 + 근생 750/7,500 = 1.0
+  const mix = (sh) => { const b = { ...FULL, shopUp: String(sh) }, r = g({ a: b }).total.v - 9000 - sh; return chk(g({ sido: '경기도', si: '김포시', trafficArea: '읍·동', a: { ...b, parkDn: String(32400 - r) } }), 'traffic').st; };
+  assert.deepEqual([mix(750), mix(749)], ['duty', 'na']);
   assert.equal(chk(g({}), 'green').st, 'duty'); assert.equal(chk(g({ approval: '건축허가' }), 'green').st, 'na');
 });
 test('잘못된 입력은 계산에 넣지 않고 오류로 알린다', () => {
@@ -186,7 +272,8 @@ test('승인 개요 대조', { skip: dir ? false : 'FEAS_FIXTURES 미지정' }, 
       const got = { N: d.N, EX: d.EX, wall: d.wall.v, supply: d.supply.v, above: d.above.v, below: d.below.v, total: d.total.v, bcr: d.bcr.v, far: d.far.v, contract: d.contract.v, office: d.officeReq, comm: d.commReq, land: d.landReq, parkShop: d.parkShop };
       for (const [k, v] of Object.entries(expect.sum)) assert.ok(Math.abs(got[k] - v) < 1e-4, `${k}: ${got[k]} ≠ ${v}`);
       expect.rows.forEach((r, i) => ['core', 'supply', 'etc', 'park', 'contract'].forEach((k) => assert.ok(Math.abs(d.rows[i][k] - r[k]) < 1e-4, `${r.name} ${k}: ${d.rows[i][k]} ≠ ${r[k]}`)));
-      assert.equal(d.parkHousing, expect.parkHousing); assert.ok(d.audit.every((a) => a.ok));
+      /* 승인 개요는 단지 전체 합계로 비교했다 */
+      assert.equal(d.parkSplit?.lo ?? d.parkHousing, expect.parkHousing); assert.equal(calc({ ...BLANK, ...input, pkCmp: '합계', a: { ...BLANK.a, ...input.a }, p: { ...BLANK.p, ...input.p } }).parkHousing, expect.parkHousing); assert.ok(d.audit.every((a) => a.ok));
     });
   }
 });
