@@ -78,7 +78,10 @@ const TRAFFIC_ORD = {
   대구광역시: { apt: 50000, shop: 9000, src: '대구광역시 교통영향평가 대상사업의 범위에 관한 조례 별표 (시행 2025-01-01)' },
   대전광역시: { apt: 36000, shop: 9000, src: '대전광역시 교통영향평가 대상사업 및 범위에 관한 조례 별표 (시행 2016-08-12)' },
   울산광역시: { apt: 36000, shop: 8000, src: '울산광역시 교통영향평가 대상사업의 범위에 관한 조례 별표 (시행 2022-06-30)' },
+  제주특별자치도: { apt: 45000, shop: 7500, src: '제주특별자치도 도시교통정비 촉진에 관한 조례 별표 1 (시행 2026-03-04)' },
 };
+/* 위 시·도와 경기도 말고는 대상규모를 달리 정한 조례가 법제처 위임조례 목록(법 제15조제4항, 2026-12-26)에 없다. 천안시 조례는 지역 구분만 정한다 */
+const TRAFFIC_NONE = '영 별표 1. 대상규모를 달리 정한 조례 없음(법제처 위임조례 목록 2026-12-26 확인)';
 const GG = { src: '경기도 교통영향평가 대상사업 및 범위에 관한 조례 별표 1·2 (시행 2023-01-01)', z: [{ apt: 36000, shop: 7500 }, { apt: 50000, shop: 9000 }, { apt: 90000, shop: 18000 }] };
 const GG_OUT = ['여주시', '가평군', '연천군']; // 교통권역. 나머지 시·군은 도시교통정비지역
 /** 적용할 수 있는 대상규모 후보. src가 있으면 시·도 조례를 확인한 곳 */
@@ -89,7 +92,7 @@ export function trafficRule(sido, si, area) {
   }
   const o = TRAFFIC_ORD[sido];
   if (o) return { list: [{ apt: o.apt, shop: o.shop ?? TRAFFIC_LAW.정비지역.shop, name: '' }], src: o.src, noShop: !o.shop };
-  return { list: (TRAFFIC_LAW[area] ? [area] : Object.keys(TRAFFIC_LAW)).map((k) => ({ ...TRAFFIC_LAW[k], name: k })), src: '' };
+  return { list: (TRAFFIC_LAW[area] ? [area] : Object.keys(TRAFFIC_LAW)).map((k) => ({ ...TRAFFIC_LAW[k], name: k })), src: sido ? TRAFFIC_NONE : '', law: true };
 }
 export const roadWidth = (n) => (n < 300 ? 6 : n < 500 ? 8 : n < 1000 ? 12 : n < 2000 ? 15 : 20);
 export function requiredFacilities(n) {

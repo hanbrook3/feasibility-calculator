@@ -83,6 +83,7 @@ export function pickRule(approval, P) {
     if (!P?.permit) return { rule: LAW_RULE, state: 'none', src: '법령' };
     /* 조례의 낮은 기준(permitLow)만 적용하는지 미확인이면 큰 쪽(permit)으로 계산한다 */
     if (P.permitLow) return { rule: P.permit, low: P.permitLow, state: 'max', src: '법령', why: P.permitWhy };
+    if (P.permitNo) return { rule: P.permit, state: 'sure', src: '법령', by: `${P.name}에 공동주택 설치기준이 없어 「주차장법 시행령」 제6조제1항 본문에 따라 별표 1(규정 제27조) 적용` };
     return P.permitAsk ? { rule: P.permit, alt: P.permitAlt, state: P.permitAlt ? 'two' : 'none', src: P.permitAlt ? '조례' : '법령', why: P.permitWhy } : { rule: P.permit, state: 'sure', src: '조례' };
   }
   if (P?.apr) return { rule: P.apr === 'permit' ? P.permit : P.apr, state: P.aprOver ? 'over' : 'sure', src: '조례', by: P.aprSrc, why: P.aprOver };

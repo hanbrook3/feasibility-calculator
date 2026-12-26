@@ -3,8 +3,9 @@
    원칙 2. 추정값은 하한·상한을 함께 계산하고, 범위가 한도에 걸치면 판정하지 않는다
    원칙 3. 비워 둔 계획값을 법정값으로 채워 '적합'이라고 하지 않는다 */
 import ORD from './ordinances.json' with { type: 'json' };
+import BLD from './building.json' with { type: 'json' };
 import { JNGJ, roadWidth, requiredFacilities, trafficRule } from './law.js';
-import { ceil, parking } from './parking.js';
+import { ceil, parkData, parking } from './parking.js';
 import { newRegion } from './regions.js';
 
 export const num = (v) => {
@@ -20,21 +21,57 @@ export const half = (x) => Math.floor(Math.round(x * 1e8) / 1e8 + 0.5);
 export const trunc4 = (x) => Math.trunc(Math.round(x * 1e8) / 1e4) / 1e4;
 export const round = (x, d = 4) => { const p = 10 ** d; return Math.round((x + Number.EPSILON) * p) / p; };
 
-/* 추정계수 [하한, 기본, 상한]: 사업승인 완료 3개 단지실적에서 산출. 표본이 적어 초기 검토용으로만 쓴다. */
+/* 추정계수 [하한, 기본, 상한]: 사업승인 완료 3개 단지와 전용 59㎡ 위주 단지 1곳의 실적에 여유를 더한 값.
+   소형은 전용면적에 견준 벽체·코어 비율이 커서 전용 60㎡ 이하(small)를 따로 둔다. 표본이 적어 초기 검토용으로만 쓴다. */
 export const EST = {
-  wall: { v: [0.0886, 0.092, 0.0978], unit: '전용면적 대비', label: '벽체공용' },
-  core: { v: [0.220, 0.240, 0.252], unit: '전용면적 대비', label: '계단·복도(코어)' },
-  comm: { v: [2.5, 3.1, 3.9], unit: '㎡/세대', label: '부대복리시설' },
-  mech: { v: [0.7, 1.2, 2.1], unit: '㎡/세대', label: '기계실·전기실' },
-  park: { v: [35.9, 40.5, 46.6], unit: '㎡/대', label: '지하주차장' },
-  bldg: { v: [1.6, 1.95, 2.2], unit: '× (지상연면적 ÷ 최고층수)', label: '건축면적' },
+  wall: { v: [0.083, 0.092, 0.105], small: [0.076, 0.105, 0.125], unit: '전용면적 대비', label: '벽체공용' },
+  core: { v: [0.205, 0.235, 0.265], small: [0.220, 0.265, 0.300], unit: '전용면적 대비', label: '계단·복도(코어)' },
+  comm: { v: [2.3, 3.1, 4.3], unit: '㎡/세대', label: '부대복리시설' },
+  mech: { v: [0.6, 1.2, 2.3], unit: '㎡/세대', label: '기계실·전기실' },
+  park: { v: [34, 40.5, 49], unit: '㎡/대', label: '지하주차장' },
+  bldg: { v: [1.5, 1.95, 2.45], unit: '× (지상연면적 ÷ 최고층수)', label: '건축면적' },
 };
+
+/* 실적이 뒷받침하는 범위. 벗어난 계획은 추정값만으로 적합하다고 보지 않는다 */
+export const SAMPLE = { ex: [55, 90], up: [15, 35] };
 
 export function ordinance(sido, si) {
   const wide = sido === JNGJ ? (si?.endsWith('구') ? ORD[`${JNGJ}|자치구`] : null) : ORD[`${sido}|*`] || ORD[`${sido}|${sido}`];
   const exact = ORD[`${sido}|${si}`];
   return wide || exact ? { ...(wide || {}), ...(exact || {}) } : null;
 }
+
+/* 건축 조례(조경·공개공지)와 주택 조례(주민공동시설 가감). 시·군·구 조례가 있으면 그 값, 없으면 시·도(광역시) 조례.
+   n 이름, e 시행일, l [승인 비율, 허가 비율, 적용 연면적 하한, 조문, 비고], o [조문, 구분, 규모], c [가감률, 조례, 시행일, 규정 유무], d 장애인 주차, r 근생 주차 */
+export function bylaw(sido, si) {
+  const wide = (sido === JNGJ && !si?.endsWith('구') ? null : BLD[`${sido}|*`]) || BLD[`${sido}|${sido}`], own = BLD[`${sido}|${si}`];
+  if (!si || !(wide || own)) return null;
+  const from = own?.l ? own : wide;
+  return { ...wide, ...own, ...(from?.l ? { n: from.n, e: from.e, l: from.l, o: from.o, tl: from.tl, to: from.to } : {}), up: !own?.l && /군$/.test(si) && !!wide?.l };
+}
+/** 고른 지역·용도지역·인허가 유형에 맞춰 자동으로 채우는 법규 기준값. v가 null이면 확인된 값이 없다 */
+const COMM_LAW = '「주택건설기준 등에 관한 규정」 제55조의2제1항';
+export function autoValues(inp) {
+  const o = ordinance(inp.sido, inp.si), b = bylaw(inp.sido, inp.si), P = parkData(inp.sido, inp.si), k = inp.approval === '건축허가' ? 1 : 0;
+  const x = (v, src, note = '', law = false) => ({ v: v ?? null, src: v == null ? '' : src || '', note, law }), park = P ? `${P.name}` : '주차장 조례';
+  const same = (t) => (t || '').replace('같은 조례', park);
+  const by = b?.l ? `${b.n} ${b.l[3]}(시행 ${b.e})` : '';
+  return {
+    bcrPlan: x(o?.bcr?.[inp.zone], o?.bcr?.src), farPlan: x(o?.far?.[inp.zone], o?.far?.src),
+    landPlanRatio: b?.l ? x(b.l[k], `${by}, 연면적 합계 ${b.l[2] ? `${b.l[2].toLocaleString('ko-KR')}㎡ 이상` : '구분 없이'}`, [b.l[5] === 'soft' && k ? '' : b.l[4], b.up ? '광역시 조례 값. 군 건축 조례가 따로 있는지 확인필요' : ''].filter(Boolean).join('. '), b.l[5] === 'soft' && !k) : x(o?.land?.v, o?.land?.src),
+    shopDenom: b?.r?.[3] === 'law' ? x(200, '「주차장법 시행령」 별표 1 제3호', `${park}에 근린생활시설 기준 규정 없음. 상위 기준(시설면적 200㎡당 1대) 적용`, true) : b?.r ? x(inp.zone === '준주거' && b.r[2] ? b.r[2] : b.r[0], `${park} 별표 ${b.r[1]}`) : o?.rt?.v ? x(o.rt.v, same(o.rt.src)) : x(P?.rt, `${park} ${P?.by || ''}`),
+    disRatio: b?.d ? x(b.d[0], `${park}${b.d[1] ? ` ${b.d[1]}` : ''}`) : o?.dis?.v ? x(o.dis.v, same(o.dis.src)) : P?.dis || !P ? x(P?.dis, `${park} ${P?.by || ''}`) : x(4, '「주차장법 시행령」 별표 1 비고 제10호', `${park}에 비율 규정 없음. 상위 기준 2~4% 가운데 엄격한 4%를 넣음. 2~4% 사이는 보류`, true),
+    evRatio: x(inp.sido ? 5 : null, '시·도 조례(신축 100분의 5)'),
+    commFactor: b?.c ? x(b.c[0], b.c[3] ? `${b.c[1]}(시행 ${b.c[2]})` : COMM_LAW, b.c[3] ? (b.c[4] ? '조례가 1,000세대 이상도 세대당 2.5㎡로 정함' : '') : `${b.c[1]}(시행 ${b.c[2]})에 가감 규정 없음. 상위 기준 적용`, !b.c[3]) : inp.si ? x(100, COMM_LAW, '조례에 가감 규정 없음(법제처 위임조례 목록 2026-12-26 확인). 상위 기준 적용', true) : x(null),
+    commFlat: b?.c?.[4] === 'flat',
+    open: b?.o ? { art: `${b.n} ${b.o[0]}(시행 ${b.e})`, kind: b.o[1] || 'none', size: b.o[2] } : null,
+    min: b?.l?.[2] || 0,
+    text: b?.l ? { land: { law: b.n, art: `${b.l[3]}제1항`, eff: b.e, text: b.tl }, open: { law: b.n, art: `${b.o[0]}제1항`, eff: b.e, text: b.to } } : {},
+  };
+}
+
+/* 화면과 엑셀에 같은 순서로 보여 주는 기준값 */
+export const STD = [['bcrPlan', '건폐율', '%'], ['farPlan', '용적률', '%'], ['landPlanRatio', '조경 비율', '%'], ['shopDenom', '근생 주차 1대당', '㎡'], ['disRatio', '장애인전용 주차', '%'], ['evRatio', '전기차 전용주차', '%'], ['commFactor', '주민공동시설 가감률', '%'], ['openRatio', '공개공지 비율', '%'], ['pkU85', '주차 85㎡ 이하 1대당', '㎡'], ['pkO85', '주차 85㎡ 초과 1대당', '㎡']];
 
 const PARK_NOTE = {
   sure: () => '',
@@ -45,15 +82,18 @@ const PARK_NOTE = {
   two: (n, why) => `${why || '주차장 조례의 강화기준이 사업계획승인 대상에도 적용되는지 확인필요'}${n ? ` (강화기준을 적용하면 약 ${n}대)` : ''}`,
 };
 
+/* 사업수지 입력 (finance.js) */
+export const BLANK_F = { price: '', rentPrice: '', shopPrice: '', land: '', build: '', design: '', sell: '', admin: '', loan: '', rate: '', months: '', fee: '', reserve: '', other: '',
+  landTax: '', buildTax: '', school: '', transRate: '', transStd: '', transCut: '' };
 export const BLANK = {
   approval: '사업계획승인', pkMin: '', pkMin60: '', pkMin30: '', pkMinOver: '', ordOk: false, pkCmp: '', disRatio: '', evRatio: '', openRatio: '', trafficArea: '', coreType: '계단실형',
   name: '', addr: '', sido: '', si: '', zone: '', zoneText: '', use: '공동주택(아파트) 및 부대복리시설', road: '', struct: '철근콘크리트', height: '',
   site: '', up: '', down: '',
   bcrPlan: '', farPlan: '', landPlanRatio: '', pkU85: '', pkO85: '', shopDenom: '', commFactor: '',
-  types: [{ id: 1, grp: '분양', name: '', ex: '', n: '', wall: '' }],
+  types: [{ id: 1, grp: '분양', name: '', ex: '', n: '', wall: '', price: '' }],
   a: { bldg: '', core: '', commUp: '', commDn: '', mech: '', parkDn: '', parkUp: '', shopUp: '', shopDn: '', farOut: '' },
   p: { park: '', parkShop: '', office: '', comm: '', land: '', roadW: '', guard: '', parkUpCars: '', dis: '', ev: '', stairs: '', stairs3: '', lift: '', liftArea: '', open: '' },
-  fac: {},
+  fac: {}, f: { ...BLANK_F },
 };
 
 const val = (raw, errs, label) => {
@@ -65,7 +105,7 @@ const val = (raw, errs, label) => {
 /* 구간값 {lo, v, hi, src}. src: 입력 | 추정 | 없음 */
 const given = (n) => ({ lo: n, v: n, hi: n, src: '입력' });
 const none = () => ({ lo: null, v: null, hi: null, src: '없음' });
-const est = (k, base, note) => { const [a, b, c] = EST[k].v; return { lo: a * base.lo, v: b * base.v, hi: c * base.hi, src: '추정', note }; };
+const est = (k, base, note, small) => { const [a, b, c] = (small && EST[k].small) || EST[k].v; return { lo: a * base.lo, v: b * base.v, hi: c * base.hi, src: '추정', note }; };
 const sum = (...xs) => {
   if (xs.some((x) => x.src === '없음')) return none();
   return { lo: xs.reduce((s, x) => s + x.lo, 0), v: xs.reduce((s, x) => s + x.v, 0), hi: xs.reduce((s, x) => s + x.hi, 0),
@@ -88,7 +128,7 @@ export function calc(inp) {
   const a = { ...BLANK.a, ...inp.a }, p = { ...BLANK.p, ...inp.p };
   const V = (raw, label) => val(raw, errs, label);
   const site = V(inp.site, '대지면적'), up = V(inp.up, '지상층수');
-  const ord = ordinance(inp.sido, inp.si);
+  const ord = ordinance(inp.sido, inp.si), auto = autoValues(inp);
 
   /* 세대 타입 */
   const types = inp.types.map((t, i) => {
@@ -103,13 +143,13 @@ export function calc(inp) {
   const has = N > 0;
   const EX = T.reduce((s, t) => s + t.ex * t.n, 0);
   const exR = has ? given(EX) : none();
-  T.forEach((t) => { t.wall = t.wallIn !== null ? given(t.wallIn) : est('wall', given(t.ex)); });
+  T.forEach((t) => { t.wall = t.wallIn !== null ? given(t.wallIn) : est('wall', given(t.ex), '', t.ex <= 60); });
   const wall = has ? sum(...T.map((t) => scale(t.wall, t.n))) : none();
 
   /* 면적 항목 */
   const item = (raw, label, f) => { const n = V(raw, label); return n !== null ? given(n) : f(); };
   const zero = (raw, label) => { const n = V(raw, label); return given(n ?? 0); };
-  const core = item(a.core, '계단·복도(코어) 합계', () => (has ? est('core', exR) : none()));
+  const core = item(a.core, '계단·복도(코어) 합계', () => (has ? sum(...T.map((t) => est('core', given(t.ex * t.n), '', t.ex <= 60))) : none()));
   const shopUp = zero(a.shopUp, '근생 지상'), shopDn = zero(a.shopDn, '근생 지하');
   const parkUp = zero(a.parkUp, '지상 주차장'), farOut = zero(a.farOut, '용적률 제외면적');
   const cu = V(a.commUp, '부대복리 지상'), cd = V(a.commDn, '부대복리 지하');
@@ -120,7 +160,7 @@ export function calc(inp) {
   const mech = item(a.mech, '기계실·전기실', () => (has ? est('mech', given(N)) : none()));
 
   /* 법정 주차. 시설면적 기준 조례는 세대별 공급면적 + 기타공용(주차장 제외)을 시설면적으로 본다 */
-  const pick = (own, o, base) => (own ? { v: own, src: '직접 입력' } : o ? { v: o, src: '조례' } : base ? { v: base, src: '법령' } : { v: null, src: '없음' });
+  const pick = (own, o, base, law) => (own ? { v: own, src: '직접 입력' } : o ? { v: o, src: law ? '법령' : '조례' } : base ? { v: base, src: '법령' } : { v: null, src: '없음' });
   const own = { u85: V(inp.pkU85, '주차 원단위(85㎡ 이하)') || null, o85: V(inp.pkO85, '주차 원단위(85㎡ 초과)') || null,
     r85: V(inp.pkMin, '세대당 최소 주차'), r60: V(inp.pkMin60, '세대당 최소 주차(60㎡ 이하)'), r30: V(inp.pkMin30, '세대당 최소 주차(30㎡ 미만)'), rOver: V(inp.pkMinOver, '세대당 최소 주차(85㎡ 초과)') };
   const gfaBy = (k) => T.map((t) => ({ ex: t.ex, n: t.n, gfa: t.ex + t.wall[k] + ((core[k] + commUp[k] + commDn[k] + mech[k]) * t.ex) / EX }));
@@ -128,10 +168,10 @@ export function calc(inp) {
   const parkArea = pkq.r?.area ?? null, parkUnit = pkq.r?.unit ?? null, parkHousing = pkq.r?.n ?? null;
   const gfaEst = !!pkq.r?.gfa && [core, commUp, commDn, mech, ...T.map((t) => t.wall)].some((x) => x.src === '추정');
   const parkHi = gfaEst ? parking(inp, gfaBy('hi'), own, !!inp.ordOk).r?.n ?? null : null;
-  const denIn = V(inp.shopDenom, '근생 주차기준'), den = pick(denIn, ord?.rt?.v ?? pkq.P?.rt, 200);
+  const denIn = V(inp.shopDenom, '근생 주차기준'), den = pick(denIn, auto.shopDenom.v, 200, auto.shopDenom.law);
   const shop = shopUp.v + shopDn.v, shopRaw = shop / den.v;
   const parkShop = shopRaw < 1 ? 0 : half(shopRaw);
-  const shopUnsure = shop > 0 && den.src === '법령' && !inp.ordOk; // 근생 주차 조례 미확인
+  const shopUnsure = shop > 0 && den.src === '법령' && !auto.shopDenom.law && !inp.ordOk; // 근생 주차 조례 미확인
   const parkLegal = parkHousing === null ? null : parkHousing + parkShop;
   const parkUpCars = V(p.parkUpCars, '지상 주차대수') ?? 0;
   const pp = V(p.park, '계획주차(공동주택)'), ps = V(p.parkShop, '계획주차(근생)');
@@ -168,13 +208,13 @@ export function calc(inp) {
   /* 한도: 지구단위계획 등 직접 입력 > 조례 */
   const bp = V(inp.bcrPlan, '건폐율 한도'), fp = V(inp.farPlan, '용적률 한도');
   const bcrLim = pick(bp, ord?.bcr?.[inp.zone], null), farLim = pick(fp, ord?.far?.[inp.zone], null);
-  const lr = V(inp.landPlanRatio, '조경 비율'), landLim = pick(lr, ord?.land?.v, null);
-  const cf = V(inp.commFactor, '주민공동시설 조례 가감률');
+  const lr = V(inp.landPlanRatio, '조경 비율'), landLim = pick(lr, auto.landPlanRatio.v, null);
+  const cfIn = V(inp.commFactor, '주민공동시설 조례 가감률'), cf = cfIn ?? auto.commFactor.v;
   if (cf !== null && (cf < 75 || cf > 125)) errs.push('주민공동시설 조례 가감률: 법령 범위(75~125%)를 벗어났습니다');
 
   /* 법규 항목 */
   const officeReq = N >= 50 ? Math.min(100, 10 + (N - 50) * 0.05) : null;
-  const commReq = N >= 100 ? (N < 1000 ? N * 2.5 : 500 + N * 2) * ((cf ?? 100) / 100) : null;
+  const commReq = N >= 100 ? (N < 1000 || (auto.commFlat && cfIn === null) ? N * 2.5 : 500 + N * 2) * ((cf ?? 100) / 100) : null;
   /* 조례 가감률을 모르면 강화 상한(125%)을 넘어야 적합, 완화 하한(75%)에 못 미쳐야 부적합이 확실하다 */
   const commPlan = V(p.comm, '주민공동시설');
   const commSt = (() => { const st = lower(commPlan, commReq); return cf !== null || st === 'need' ? st : lower(commPlan, commReq * 1.25) === 'ok' ? 'ok' : lower(commPlan, commReq * 0.75) === 'ng' ? 'ng' : 'hold'; })();
@@ -200,14 +240,14 @@ export function calc(inp) {
     return pkq.state === 'two' && !pkq.loose && pkq.alt !== null && parkPlan >= pkq.alt + parkShop ? 'ok' : 'hold';
   })();
   /* 장애인전용 주차: 법정 주차대수 × 조례 비율(2~4%), 끝수 올림, 10대 미만 제외 */
-  const disIn = V(inp.disRatio, '장애인전용 주차 비율'), disR = pick(disIn, ord?.dis?.v ?? pkq.P?.dis, null);
+  const disIn = V(inp.disRatio, '장애인전용 주차 비율'), disR = pick(disIn, auto.disRatio.law ? null : auto.disRatio.v, null);
   const pd = V(p.dis, '장애인전용 주차대수'), unsureBase = pkq.state !== 'sure' || shopUnsure;
   /* 법정대수가 두 값 사이면 작은 쪽에 못 미칠 때만 부적합으로 본다. 큰 쪽을 채우면 어느 해석으로도 적합하다 */
   const legalLow = parkLegal === null ? null : (pkq.floor ?? parkHousing) + parkShop, disLow = (r) => (legalLow < 10 ? 0 : ceil((legalLow * r) / 100));
   const dis = parkLegal === null ? { req: has ? '법정 주차대수 필요' : wait, plan: count(pd), unit: '대', st: 'need' }
     : parkLegal < 10 ? { req: '법정 주차 10대 미만', reqSrc: '법령', plan: count(pd), unit: '대', st: 'na' }
     : disR.v ? { req: `${ceil((parkLegal * disR.v) / 100)}대 이상 (${disR.v}%)`, reqSrc: disR.src, plan: count(pd), unit: '대', st: ((x) => (x === 'ok' && unsureBase) || (x === 'ng' && pd >= disLow(disR.v)) ? 'hold' : x)(lower(pd, ceil((parkLegal * disR.v) / 100))), note: unsureBase ? '법정 주차대수가 확정되지 않아 판정을 보류함' : legalLow < parkLegal ? '법정 주차대수의 큰 쪽 값으로 계산함' : '' }
-    : { req: `${ceil(parkLegal * 0.02)}~${ceil(parkLegal * 0.04)}대 이상 (2~4%)`, reqSrc: '법령', plan: count(pd), unit: '대', st: pd === null ? 'need' : pd < disLow(2) ? 'ng' : pd >= ceil(parkLegal * 0.04) && !unsureBase ? 'ok' : 'hold', note: '조례 비율 확인필요' };
+    : { req: `${ceil(parkLegal * 0.02)}~${ceil(parkLegal * 0.04)}대 이상 (2~4%)`, reqSrc: '법령', plan: count(pd), unit: '대', st: pd === null ? 'need' : pd < disLow(2) ? 'ng' : pd >= ceil(parkLegal * 0.04) && !unsureBase ? 'ok' : 'hold', note: auto.disRatio.law ? auto.disRatio.note : '조례 비율 확인필요' };
   /* 환경친화적 자동차 전용주차구역: 총주차대수의 5%(16개 시·도 조례 확인), 끝수 반올림(시행령 제18조의6제3항) */
   const evIn = V(inp.evRatio, '전기차 전용주차 비율'), pe = V(p.ev, '전기차 전용주차대수'), evCars = parkPlan ?? parkLegal;
   if (evIn !== null && evIn < 5) errs.push('전기차 전용주차 비율: 신축은 5% 이상이어야 합니다 (시행령 제18조의6제1항)');
@@ -246,31 +286,41 @@ export function calc(inp) {
   /* 공개공지 */
   const openR = V(inp.openRatio, '공개공지 비율'), po = V(p.open, '공개공지 면적');
   const open = openR ? { req: site > 0 ? `${f((site * openR) / 100)}㎡ 이상 (${openR}%)` : '대지면적 입력 필요', reqSrc: '직접 입력', plan: count(po), unit: '㎡', st: lower(po, site > 0 ? (site * openR) / 100 : null) }
-    : { req: '공동주택·근린생활시설은 법령에 열거된 용도가 아님', reqSrc: '법령', plan: count(po), unit: '㎡', st: shopUp.v + shopDn.v > 0 ? 'hold' : 'na', note: '건축 조례와 지구단위계획의 공개공지 지정은 확인필요. 비율을 넣으면 비교함' };
+    : (() => {
+      const O = auto.open, shop = shopUp.v + shopDn.v, big = shop >= (O?.size || 5000);
+      const b = { plan: count(po), unit: '㎡', reqSrc: O ? '조례' : '법령' }, plus = '지구단위계획에 공개공지가 지정되어 있으면 비율을 넣어 비교';
+      if (!O) return { ...b, req: '공동주택·근린생활시설은 법령에 열거된 용도가 아님', st: shop > 0 ? 'hold' : 'na', note: `건축 조례 확인필요. ${plus}` };
+      if (O.kind === 'ask') return { ...b, req: '조례 별표 확인 필요', st: 'hold', note: `${O.art}가 대상과 면적을 ${O.size}에 맡김. 별표 원문 확인필요` };
+      if (O.kind === 'tall' && !(up < O.size)) return { ...b, req: up > 0 ? '16층 이상이면 대상' : '지상층수 입력 필요', st: up > 0 ? 'hold' : 'need', note: `${O.art}가 16층 이상인 건축물을 대상으로 정함. 비율은 조례와 허가권자 확인 후 입력` };
+      if ((O.kind === 'shop' && big) || (O.kind === 'mix' && shop > 0)) return { ...b, req: O.kind === 'mix' ? '근생·주상복합 5,000㎡ 이상이면 대상' : `근생 ${f(O.size, 0)}㎡ 이상이면 대상`, st: 'hold', note: `근거: ${O.art}. 비율은 조례를 확인해 입력` };
+      return { ...b, req: O.kind === 'none' ? '조례 대상 용도에 공동주택·근생 없음' : '대상 규모 미만', st: 'na', note: `근거: ${O.art}. ${plus}` };
+    })();
   /* 교통영향평가: 복합용도는 (용도별 연면적 ÷ 대상규모)의 합이 1 이상이면 대상. 근생은 대상규모가 작은 제1종 기준을 쓴다 */
   const traffic = (() => {
     const area = inp.trafficArea, R = trafficRule(inp.sido, inp.si, area), sh = shopUp.v + shopDn.v;
-    const b = { plan: total, unit: '㎡', reqSrc: R.src ? '조례' : '법령' };
+    const b = { plan: total, unit: '㎡', reqSrc: R.src && !R.law ? '조례' : '법령' };
     if (area === '해당 없음') return { ...b, req: '도시교통정비지역·교통권역 밖', reqSrc: '직접 입력', st: 'na' };
     const idx = (k, z) => (total[k] - sh) / z.apt + sh / z.shop, one = R.list.length === 1;
     const req = `아파트 ${R.list.map((z) => `${f(z.apt, 0)}㎡${one || !z.name ? '' : `(${z.name})`}`).join(' 또는 ')} 이상이면 대상`;
-    const note = [R.src ? `근거: ${R.src}` : '시·도 조례를 확인하지 못함. 조례로 법령 규모의 절반까지 대상을 넓힐 수 있어 확인필요', sh ? '근생이 있어 복합용도 산식(영 별표 1 제2호나목)으로 합산함' : '', sh && R.noShop ? '근생 대상규모는 법령 값을 씀. 조례 별표 확인필요' : '',
-      one ? '' : inp.sido === '경기도' ? '대지가 읍·동인지 면인지 고르면 확정됨' : '대상 지역 구분을 고르면 더 정확히 판정함', inp.sido === '경기도' ? '인구 50만 이상 대도시는 시 조례도 확인필요' : ''].filter(Boolean).join('. ');
+    const note = [R.src ? `근거: ${R.src}` : '시·도를 고르면 조례를 반영함. 조례로 법령 규모의 절반까지 대상을 넓힐 수 있음', sh ? '근생이 있어 복합용도 산식(영 별표 1 제2호나목)으로 합산함' : '', sh && R.noShop ? '근생 대상규모는 법령 값을 씀. 조례 별표 확인필요' : '',
+      one ? '' : inp.sido === '경기도' ? '대지가 읍·동인지 면인지 고르면 확정됨' : '대상 지역 구분을 고르면 더 정확히 판정함'].filter(Boolean).join('. ');
     if (total.v === null) return { ...b, req, st: 'need', note };
-    /* 조례를 확인하지 못한 시·도는 법령 규모의 절반(영 제13조의2제7항제1호의 하한)에 못 미쳐야 대상이 아님이 확실하다 */
+    /* 시·도를 고르지 않았으면 법령 규모의 절반(영 제13조의2제7항제1호의 하한)에 못 미쳐야 대상이 아님이 확실하다 */
     const safe = R.src && !(sh && R.noShop) ? 1 : 0.5;
     return { ...b, req, note, st: R.list.every((z) => idx('lo', z) >= 1) && (R.src || area) ? 'duty' : R.list.every((z) => idx('hi', z) < safe) ? 'na' : 'hold' };
   })();
+  const avg = has ? EX / N : 0, off = [avg < SAMPLE.ex[0] || avg > SAMPLE.ex[1] ? `평균 전용면적 ${f(avg, 1)}㎡` : '', up > 0 && (up < SAMPLE.up[0] || up > SAMPLE.up[1]) ? `최고 ${up}층` : ''].filter(Boolean).join(', ');
+  const outside = (st) => (st === 'est' && off ? 'hold' : st), offNote = (x) => (x.src === '추정' && off ? `${off}은 추정 실적의 범위(평균 전용 ${SAMPLE.ex.join('~')}㎡, ${SAMPLE.up.join('~')}층) 밖이라 추정값만으로 판정하지 않음. 면적을 입력하세요` : '');
   const checks = [
-    { id: 'bcr', name: '건폐율', law: 'bcr', req: bcrLim.v ? `${f(bcrLim.v)}% 이하` : '한도 입력 필요', reqSrc: bcrLim.src, plan: bcr, unit: '%', st: upper(bcr, bcrLim.v) },
-    { id: 'far', name: '용적률', law: 'far', req: farLim.v ? `${f(farLim.v)}% 이하` : '한도 입력 필요', reqSrc: farLim.src, plan: far, unit: '%', st: upper(far, farLim.v) },
+    { id: 'bcr', name: '건폐율', law: 'bcr', req: bcrLim.v ? `${f(bcrLim.v)}% 이하` : '한도 입력 필요', reqSrc: bcrLim.src, plan: bcr, unit: '%', st: outside(upper(bcr, bcrLim.v)), note: offNote(bcr) },
+    { id: 'far', name: '용적률', law: 'far', req: farLim.v ? `${f(farLim.v)}% 이하` : '한도 입력 필요', reqSrc: farLim.src, plan: far, unit: '%', st: outside(upper(far, farLim.v)), note: offNote(far) },
     { id: 'park', name: '주차대수', law: inp.approval === '건축허가' ? 'parkPermit' : 'park', req: parkLegal === null ? (has ? '지역 입력 필요' : wait) : pkq.state === 'none' ? `조례 확인필요 (법령 기준 ${f(parkLegal, 0)}대)` : pkq.state === 'over' && !pkq.split ? `${f(parkLegal, 0)}대 이상 (조례 값, 확인필요)` : pkq.split ? `${f(parkLegal, 0)}대 이상 (${pkq.state === 'over' ? '조례 값, ' : ''}${pkq.split.loName}하면 ${f(pkq.split.lo + parkShop, 0)}대, 확인필요)` : pkq.state === 'max' ? `${f(parkLegal, 0)}대 이상 (큰 쪽 값, 확인필요)` : `${f(parkLegal, 0)}대 이상`, reqSrc: pkq.src, plan: parkPlan === null ? none() : given(parkPlan), unit: '대', st: parkSt,
       note: parkHousing === null ? '' : [`${pkq.text}. ${parkArea === null ? '' : `면적기준 ${f(parkArea)}, `}세대기준 ${f(parkUnit, 1)}${pkq.r.mult > 1 ? ` (배수 적용 전)` : ''}${pkq.r.sum ? `, 평형마다 큰 값을 더하면 ${f(pkq.r.sum, 1)}` : ''} → 공동주택 ${parkHousing}대, 근생 ${parkShop}대`, gfaEst ? `시설면적에 추정값이 있어 상한은 ${parkHi}대` : '', pkq.by ? `근거: ${pkq.by}` : '', pkq.split ? `평형이 섞인 단지: ${pkq.split.why}. 공동주택은 ${pkq.split.loName}하면 ${pkq.split.lo}대, ${pkq.split.hiName}하면 ${pkq.split.hi}대라 큰 쪽으로 계산함. 허가권자 확인필요` : '', PARK_NOTE[pkq.state](pkq.alt, pkq.why, pkq.low), pkq.low !== null && pkq.state === 'sure' ? `행정시를 규정 제27조 표의 시지역으로 보고 계산함. 그 밖의 지역으로 보면 ${pkq.low}대. 지역구분 확인필요` : '', (permit || shop > 0) && (!inp.zone || inp.zone === '기타') ? pkq.P?.area : '', permit || shop > 0 ? pkq.P?.always : '', shopUnsure ? '근생 주차는 법령 값(시설면적 200㎡당 1대)으로 계산함. 조례 확인필요' : '', inp.sido === JNGJ ? '지역구분은 특별법 제11조제10항에 따라 종전 광주광역시·전라남도 기준을 적용함. 국토교통부의 별도 결정이 있는지 확인필요' : ''].filter(Boolean).join('. ') },
     { id: 'dis', name: '장애인전용 주차', law: 'dis', ...dis },
     { id: 'ev', name: '전기차 전용주차', law: 'ev', ...ev },
-    { id: 'land', name: '조경면적', law: 'land', req: landReq === null ? '비율 입력 필요' : `${f(landReq)}㎡ 이상 (${landLim.v}%)`, reqSrc: landLim.src, plan: pv.land === null ? none() : given(pv.land), unit: '㎡', st: lower(pv.land, landReq) },
+    { id: 'land', name: '조경면적', law: 'land', req: landReq === null ? '비율 입력 필요' : `${f(landReq)}㎡ 이상 (${landLim.v}%)`, reqSrc: landLim.src, plan: pv.land === null ? none() : given(pv.land), unit: '㎡', st: ((x) => (x === 'ng' && !lr && auto.landPlanRatio.law ? 'hold' : x))(lower(pv.land, landReq)), note: lr ? '' : [auto.landPlanRatio.v && !auto.landPlanRatio.law ? '' : auto.landPlanRatio.note, auto.landPlanRatio.v && total.v !== null && total.lo < auto.min ? `조례 비율은 연면적 ${f(auto.min, 0)}㎡ 이상 기준. 이보다 작으면 비율이 낮아질 수 있어 확인필요` : auto.landPlanRatio.v ? auto.landPlanRatio.note : ''].filter(Boolean).join('') },
     { id: 'office', name: '관리사무소 등', law: 'office', req: !has ? wait : officeReq === null ? '50세대 미만' : `${f(officeReq)}㎡ 이상`, reqSrc: '법령', plan: pv.office === null ? none() : given(pv.office), unit: '㎡', st: has && officeReq === null ? 'na' : lower(pv.office, officeReq) },
-    { id: 'comm', name: '주민공동시설', law: 'comm', req: !has ? wait : commReq === null ? '100세대 미만' : `${f(commReq)}㎡ 이상`, reqSrc: cf === null ? '법령' : '조례', plan: pv.comm === null ? none() : given(pv.comm), unit: '㎡', st: has && commReq === null ? 'na' : commSt, note: [cf === null && commReq !== null ? '조례로 4분의 1 범위에서 가감할 수 있어 확인필요' : '', pv.comm !== null && commDn.src === '입력' && pv.comm > commUp.v + commDn.v + 1e-6 ? '계획면적이 부대복리시설 합계보다 큼. 실외 시설 부지면적 포함 여부 확인' : ''].filter(Boolean).join('. ') },
+    { id: 'comm', name: '주민공동시설', law: 'comm', req: !has ? wait : commReq === null ? '100세대 미만' : `${f(commReq)}㎡ 이상`, reqSrc: cfIn !== null ? '직접 입력' : cf === null || cf === 100 ? '법령' : '조례', plan: pv.comm === null ? none() : given(pv.comm), unit: '㎡', st: has && commReq === null ? 'na' : commSt, note: [cf === null && commReq !== null ? '조례로 4분의 1 범위에서 가감할 수 있어 확인필요' : '', pv.comm !== null && commDn.src === '입력' && pv.comm > commUp.v + commDn.v + 1e-6 ? '계획면적이 부대복리시설 합계보다 큼. 실외 시설 부지면적 포함 여부 확인' : ''].filter(Boolean).join('. ') },
     { id: 'kind', name: '필수 주민공동시설', law: 'commKind', req: !has ? wait : kinds.length ? kinds.join(', ') : '150세대 미만', reqSrc: '법령', plan: none(), unit: '', st: !has ? 'need' : !kinds.length ? 'na' : missing.length ? 'need' : 'ok', note: missing.length ? `미확인: ${missing.join(', ')}` : '' },
     { id: 'road', name: '진입도로 폭', law: 'road', req: has ? `${roadWidth(N)}m 이상` : wait, reqSrc: '법령', plan: pv.roadW === null ? none() : given(pv.roadW), unit: 'm', st: lower(pv.roadW, has ? roadWidth(N) : null) },
     { id: 'lift', name: '승용승강기', law: 'lift', ...lift },
@@ -278,6 +328,9 @@ export function calc(inp) {
     { id: 'traffic', name: '교통영향평가', law: 'traffic', ...traffic },
     { id: 'green', name: '친환경주택', law: 'green', req: !permit ? '에너지 절약계획 제출' : '사업계획승인 대상 아님', reqSrc: '법령', plan: none(), unit: '', st: permit ? 'na' : has ? 'duty' : 'need', note: permit ? '' : '성능기준 충족 여부는 판정하지 않음' },
   ];
+
+  /* 조례가 근거인 항목은 그 조례 원문을 함께 보인다 */
+  checks.forEach((c) => { if (auto.text[c.id]?.text) c.ord = auto.text[c.id]; });
 
   /* 자체 검산: 서로 다른 경로로 구한 값이 맞는지 본다 */
   const audit = [];
@@ -292,9 +345,14 @@ export function calc(inp) {
   if (site > 0 && bldg.v > site) errs.push('건축면적이 대지면적보다 큽니다');
   if (farOut.v + parkUp.v > above.v && above.v !== null) errs.push('용적률 제외면적이 지상연면적보다 큽니다');
 
+  const pk0 = parking({ ...inp, pkU85: '', pkO85: '', pkMin: '', pkMin60: '', pkMin30: '', pkMinOver: '' }, [], {}, false), autoPk = { ...pk0.terms, text: pk0.text };
   const P = pkq.P, basis = { region: pkq.region, regionName: pkq.tb?.name || '', den, ordChecked: ord?.chk || '', parkText: pkq.text, parkState: pkq.state, parkSrc: pkq.src, parkChecked: P?.chk || '', park: P, hasPark: !!P,
     terms: pkq.terms, tb: pkq.tb, disR,
-    ordNote: !ord?.note || /주차|null|pk /.test(ord.note) ? '' : ord.note.length >= 60 ? `${ord.note}… (자료가 잘려 있음. 조례 원문 확인필요)` : ord.note, ordFar: ord?.far?.src || '', ordBcr: ord?.bcr?.src || '', ordLand: ord?.land?.src || '', ordShop: (ord?.rt?.src || '').replace('같은 조례', P?.name || '같은 조례'), ordDis: (ord?.dis?.src || '').replace('같은 조례', P?.name || '같은 조례'), hasOrd: !!ord };
+    ordNote: !ord?.note || /주차|null|pk /.test(ord.note) ? '' : ord.note.length >= 60 ? `${ord.note}… (자료가 잘려 있음. 조례 원문 확인필요)` : ord.note, ordFar: ord?.far?.src || '', ordBcr: ord?.bcr?.src || '', ordLand: auto.landPlanRatio.src, ordShop: auto.shopDenom.src, ordDis: auto.disRatio.src, ordComm: auto.commFactor.src, auto: { ...auto, pkU85: { v: autoPk.u85 ?? null, src: autoPk.text }, pkO85: { v: autoPk.o85 ?? null, src: autoPk.text } }, hasOrd: !!ord };
+  basis.std = STD.map(([key, label, unit]) => {
+    const own = num(inp[key]), x = basis.auto[key] || { v: null, src: '' };
+    return { key, label, unit, own: own > 0, v: own > 0 ? own : x.v, auto: x.v, ref: x.src || '', law: !!x.law && key !== 'landPlanRatio', note: key === 'openRatio' ? open.note : x.note || '' };
+  });
   return { errs, N, EX, site, up, types: T, rows, wall, core, supply, commUp, commDn, mech, parkDn, parkUp, shopUp, shopDn, etc, pk, above, below, total, farArea, bldg, bcr, far, contract,
     bcrLim, farLim, landLim, landReq, officeReq, commReq, parkArea, parkUnit, parkSum: pkq.r?.sum ?? null, parkMode: pkq.r?.mode ?? 'all', parkSplit: pkq.split, parkMult: pkq.r?.mult ?? 1, parkLaw: pkq.law, parkHousing, parkShop, parkLegal, parkPlan, parkPlanHousing: pp, parkPlanShop: ps, pv, kinds, checks, audit, basis,
     parkPerCar: parkDn.src === '입력' && parkPlan ? parkDn.v / parkPlan : null };

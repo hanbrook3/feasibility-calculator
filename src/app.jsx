@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BLANK, EST, calc, fromV2 } from './engine.js';
+import { COSTS, NOT_INCLUDED, finance } from './finance.js';
 import { LAW, LAW_CHECKED } from './law.js';
 import { SIDO_SGG, newRegion } from './regions.js';
 import { SAMPLE } from './sample.js';
@@ -10,7 +11,7 @@ import { VERDICT, buildWorkbook } from './excel.js';
 const KEY = 'feas.v3';
 const nf = (x, d = 2) => (x === null || x === undefined ? '' : x.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const clone = (x) => JSON.parse(JSON.stringify(x));
-const fill = (x) => ({ ...clone(BLANK), ...x, ...newRegion(x.sido || '', x.si || ''), a: { ...BLANK.a, ...x.a }, p: { ...BLANK.p, ...x.p }, fac: { ...x.fac }, types: x.types?.length ? x.types : clone(BLANK.types) });
+const fill = (x) => ({ ...clone(BLANK), ...x, ...newRegion(x.sido || '', x.si || ''), a: { ...BLANK.a, ...x.a }, p: { ...BLANK.p, ...x.p }, f: { ...BLANK.f, ...x.f }, fac: { ...x.fac }, types: x.types?.length ? x.types : clone(BLANK.types) });
 const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s?.list?.length) return { cur: s.cur, list: s.list.map((x) => ({ id: x.id, inp: fill(x.inp) })) }; } catch { /* 저장본이 없거나 깨졌으면 새로 시작 */ } return { cur: 1, list: [{ id: 1, inp: fill({}) }] }; };
 const save = (name, blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 const stamp = () => { const t = new Date(); return `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}`; };
@@ -28,7 +29,34 @@ function Field({ id, label, v, on, unit, hint, text, wide, bad }) {
     <span className={`box${bad ? ' bad' : ''}`}><input id={id} value={v ?? ''} onChange={(e) => on(e.target.value)} inputMode={text ? 'text' : 'decimal'} className={text ? '' : 'n'} autoComplete="off" />{unit && <i>{unit}</i>}</span>
     {hint && <em>{hint}</em>}</label>;
 }
+/* 자동으로 채운 기준값. 칸에 보이는 값을 바로 고칠 수 있고, 비우거나 자동값과 같게 적으면 자동으로 돌아간다 */
+function Auto({ x, raw, on, none }) {
+  const [draft, setDraft] = useState(null);
+  const typed = String(raw ?? '').trim() !== '', shown = draft ?? (typed ? raw : x.auto ?? '');
+  const change = (v) => { setDraft(v); const same = v.trim() !== '' && Number(v.replace(/[,\s]/g, '')) === x.auto; on(same ? '' : v); };
+  return <div className={`f auto${typed ? ' own' : ''}`}>
+    <label><span>{x.label}</span><span className={`box${isBad(raw) ? ' bad' : ''}`}><input id={x.key} className="n" inputMode="decimal" autoComplete="off" value={shown} aria-describedby={`${x.key}-s`} onFocus={(e) => e.target.select()} onChange={(e) => change(e.target.value)} onBlur={() => setDraft(null)} /><i>{x.unit}</i></span></label>
+    <em id={`${x.key}-s`}>{typed ? <><b>직접 입력</b>{x.auto !== null ? <button type="button" onClick={() => { setDraft(null); on(''); }}>자동값 {x.auto}{x.unit}로</button> : ''}</> : x.auto !== null ? <><b>{x.law ? '상위 기준' : '자동'}</b><span>{x.ref}</span></> : <span className="ask">{none}</span>}{!typed && x.note && x.auto !== null && <span className="ask">{x.note}</span>}</em></div>;
+}
 const isBad = (v) => String(v ?? '').trim() !== '' && !(Number(String(v).replace(/[,\s]/g, '')) >= 0);
+
+const E = (x) => nf(x, 1);
+function Finance({ m }) {
+  if (!m.ready) return <><h3>사업수지</h3>{m.errs.length > 0 && <ul className="errs">{m.errs.map((x) => <li key={x}>{x}</li>)}</ul>}{m.need.length > 0 && <p className="todo">이익을 계산하려면 더 넣어야 합니다: {m.need.map(([n, id]) => <button key={n} onClick={() => goto(id)}>{n}</button>)}</p>}</>;
+  const g = (k, d = 1, u = '') => <Num x={m.get(k)} d={d} unit={u} range />, loss = m.v.profit < 0, p = m.get('profit'), cross = p.src === '추정' && p.lo < 0 && p.hi >= 0;
+  return <><h3 id="finout" tabIndex={-1}>사업수지 (억원, 세전)</h3>
+    <div className="scroll"><table className="area fin"><tbody>
+      <tr><th scope="row">아파트 분양</th><td>{g('sale')}</td></tr>{m.v.rentSale > 0 && <tr><th scope="row">임대주택 매각</th><td>{g('rentSale')}</td></tr>}{m.v.shopSale > 0 && <tr><th scope="row">근생 분양</th><td>{g('shopSale')}</td></tr>}
+      <tr className="sub"><th scope="row">매출</th><td>{g('revenue')}</td></tr>
+      {COSTS.filter(([k]) => m.v[k] > 0).map(([k, n]) => <tr key={k}><th scope="row">{n}</th><td>{g(k)}</td></tr>)}
+      <tr className="sub"><th scope="row">사업비</th><td>{g('cost')}</td></tr></tbody>
+      <tfoot><tr><th scope="row">{loss ? '손실' : '이익'}</th><td className={loss ? 'red' : ''}>{g('profit')}</td></tr><tr><th scope="row">매출 대비 이익률</th><td>{g('margin', 2, '%')}</td></tr>{m.v.even !== null && <tr><th scope="row">손익분기 분양가 (평균, 만원/3.3㎡)</th><td>{g('even', 0)}<small>입력 평균 {nf(m.v.avgPrice, 0)}</small></td></tr>}</tfoot></table></div>
+    {cross && <p className="red note">면적 추정 범위 안에서 이익과 손실이 갈립니다. 면적을 확정한 뒤 다시 보세요.</p>}
+    {m.skipped.length > 0 && <p className="todo">넣지 않은 비용 {m.skipped.length}개(이익이 실제보다 크게 나옵니다): {m.skipped.map(([n, id]) => <button key={n} onClick={() => goto(id)}>{n}</button>)}</p>}
+    <h3>분양가와 공사비가 바뀔 때 이익 (억원)</h3>
+    <div className="scroll"><table className="area"><thead><tr><th>분양가 / 공사비</th>{m.sens.step.map((b) => <th key={b}>{b > 0 ? '+' : ''}{b}%</th>)}</tr></thead><tbody>{m.sens.rows.map((r, i) => <tr key={i}><th scope="row">{m.sens.step[i] > 0 ? '+' : ''}{m.sens.step[i]}%</th>{r.map((v, j) => <td key={j} className={`${v < 0 ? 'red' : ''}${i === 2 && j === 2 ? ' now' : ''}`}>{E(v)}</td>)}</tr>)}</tbody></table></div>
+    <p className="note">{NOT_INCLUDED} 분양이 모두 끝난 것으로 보고 계산합니다.</p></>;
+}
 
 function App() {
   const [st, setSt] = useState(load);
@@ -37,7 +65,7 @@ function App() {
   const hist = useRef([]);
   const file = useRef(null);
   const inp = (st.list.find((x) => x.id === st.cur) || st.list[0]).inp;
-  const d = useMemo(() => calc(inp), [inp]);
+  const d = useMemo(() => calc(inp), [inp]), m = useMemo(() => finance(inp, d), [inp, d]);
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { setMsg('이 브라우저에 자동 저장하지 못했습니다. ‘파일로 저장’을 눌러 보관하세요.'); } }, [st]);
 
   const edit = (fn) => { hist.current.push(st); if (hist.current.length > 100) hist.current.shift(); setMsg(''); setSt((s) => ({ ...s, list: s.list.map((x) => (x.id === s.cur ? { ...x, inp: fn(clone(x.inp)) } : x)) })); };
@@ -62,7 +90,7 @@ function App() {
   const xlsxWhy = !(d.site > 0) ? '대지면적을 넣으면 엑셀을 만들 수 있습니다.' : !d.N ? '세대 타입을 한 줄 이상 넣으면 엑셀을 만들 수 있습니다.' : d.total.v === null ? '시·도와 시·군·구를 고르거나 지하주차장 면적을 넣으면 엑셀을 만들 수 있습니다.' : '';
   const toXlsx = async () => {
     if (xlsxWhy) return setMsg(xlsxWhy);
-    try { const b = await buildWorkbook(inp, d, __VERSION__).xlsx.writeBuffer(); save(`${stamp()}_${base}_설계개요.xlsx`, new Blob([b], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); setMsg('엑셀 파일을 내려받았습니다.'); } catch (e) { setMsg(`엑셀을 만들지 못했습니다: ${e.message}`); }
+    try { const b = await buildWorkbook(inp, d, __VERSION__, m).xlsx.writeBuffer(); save(`${stamp()}_${base}_설계개요.xlsx`, new Blob([b], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); setMsg('엑셀 파일을 내려받았습니다.'); } catch (e) { setMsg(`엑셀을 만들지 못했습니다: ${e.message}`); }
   };
 
   const held = d.checks.filter((c) => c.st === 'hold').length;
@@ -71,12 +99,16 @@ function App() {
   const sgg = SIDO_SGG[inp.sido] || [];
   const F = (k, label, unit, hint, o = {}) => { const [a, b] = k.split('.'); const v = b ? inp[a][b] : inp[a]; return <Field key={k} id={k} label={label} v={v} on={set(k)} unit={unit} hint={hint} bad={!o.text && isBad(v)} {...o} />; };
   const estHint = (x, k) => (x.src === '추정' ? `비움: ${nf(x.v)}㎡로 추정` : x.src === '입력' ? '' : `비우면 ${EST[k].unit} 실적으로 추정`);
-  const lim = (l, u) => (l.src === '조례' ? `비움: 조례 ${l.v}${u} 적용` : l.src === '직접 입력' ? '직접 입력값 적용' : '조례 자료 없음. 직접 입력');
+  const std = Object.fromEntries(d.basis.std.map((x) => [x.key, x])), openCk = d.checks.find((c) => c.id === 'open');
+  const warnOwn = () => owns.length && setMsg(`직접 입력한 기준값 ${owns.length}개(${owns.map((x) => x.label).join(', ')})는 지역을 바꿔도 그대로 적용됩니다. 확인하세요.`);
+  const NONE = { bcrPlan: inp.zone ? '조례 확인필요. 직접 입력하세요' : '용도지역을 고르면 채웁니다', farPlan: inp.zone ? '조례 확인필요. 직접 입력하세요' : '용도지역을 고르면 채웁니다', landPlanRatio: std.landPlanRatio.note || '조례 확인필요. 직접 입력하세요', shopDenom: '조례 확인필요. 비우면 법령 200㎡로 계산하고 판단을 보류합니다', disRatio: '조례 확인필요. 비우면 법령 범위 2~4%로 판정합니다', commFactor: '조례 확인필요. 비우면 75~125% 범위로 판정합니다', openRatio: `${openCk.req}. 지정된 비율이 있으면 입력하세요`, pkU85: '면적당 기준 없음', pkO85: '면적당 기준 없음' };
+  const A = (k) => <Auto key={`${st.cur}-${k}`} x={std[k]} raw={inp[k]} on={set(k)} none={!inp.si && k !== 'openRatio' ? '시·군·구를 고르면 채웁니다' : NONE[k]} />;
+  const filled = d.basis.std.filter((x) => !x.own && x.v !== null).length, owns = d.basis.std.filter((x) => x.own);
   const old = (Date.now() - new Date(d.basis.ordChecked || Date.now())) / 864e5 > 90;
 
   return <>
     <header className="top">
-      <h1>공동주택 규모검토</h1>
+      <h1>공동주택 규모검토·사업수지</h1>
       <select aria-label="검토안 선택" value={st.cur} onChange={(e) => setSt({ ...st, cur: +e.target.value })}>{st.list.map((x) => <option key={x.id} value={x.id}>{x.inp.name || `이름 없는 검토안 ${x.id}`}</option>)}</select>
       <nav>
         <button onClick={() => add({}, '새 검토안을 열었습니다. 이전 검토안은 목록에 남아 있습니다.')}>새 검토안</button>
@@ -96,14 +128,16 @@ function App() {
         <h2>대지와 규모</h2>
         <div className="grid">
           {F('name', '사업명', '', '', { text: true, wide: true })}
-          <label className="f"><span>시·도</span><select id="sido" value={inp.sido} onChange={(e) => edit((x) => ({ ...x, sido: e.target.value, si: '' }))}><option value="">선택</option>{Object.keys(SIDO_SGG).map((x) => <option key={x}>{x}</option>)}</select></label>
-          <label className="f"><span>시·군·구</span><select id="si" value={inp.si} onChange={(e) => set('si')(e.target.value)}><option value="">선택</option>{sgg.map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label className="f"><span>시·도</span><select id="sido" value={inp.sido} onChange={(e) => { edit((x) => ({ ...x, sido: e.target.value, si: '' })); warnOwn(); }}><option value="">선택</option>{Object.keys(SIDO_SGG).map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label className="f"><span>시·군·구</span><select id="si" value={inp.si} onChange={(e) => { set('si')(e.target.value); warnOwn(); }}><option value="">선택</option>{sgg.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label className="f"><span>용도지역</span><select id="zone" value={inp.zone} onChange={(e) => set('zone')(e.target.value)}><option value="">선택</option>{['1종일반', '2종일반', '3종일반', '준주거'].map((x) => <option key={x} value={x}>{x === '준주거' ? '준주거지역' : `제${x}주거지역`}</option>)}<option value="기타">그 밖의 지역 (한도 직접 입력)</option></select></label>
           <label className="f"><span>인허가 유형</span><select id="approval" value={inp.approval} onChange={(e) => set('approval')(e.target.value)}><option>사업계획승인</option><option>건축허가</option></select></label>
           {F('site', '실사용 대지면적', '㎡')}{F('up', '최고 지상층수', '층')}{F('down', '지하층수', '층')}
         </div>
-        <h2>한도 <small>지구단위계획 지침이 있으면 입력하세요. 조례보다 먼저 적용합니다.</small></h2>
-        <div className="grid">{F('bcrPlan', '건폐율', '%', lim(d.bcrLim, '%'))}{F('farPlan', '용적률', '%', lim(d.farLim, '%'))}{F('landPlanRatio', '조경 비율', '%', lim(d.landLim, '%'))}</div>
+        <h2>법규 기준값 <small>지역과 용도지역을 고르면 조례와 법령에서 자동으로 채웁니다. 지구단위계획 지침 등 다른 기준이 있으면 칸을 바로 고치세요. 고친 값을 먼저 적용합니다.</small></h2>
+        {inp.si && <p className="note stdsum">자동 {filled}개, 직접 입력 {owns.length}개{owns.length > 0 && <button onClick={() => { edit((x) => { owns.forEach((o) => { x[o.key] = ''; }); return x; }); setMsg('직접 입력한 기준값을 모두 자동값으로 바꿨습니다. ‘되돌리기’로 복구할 수 있습니다.'); }}>모두 자동값으로</button>}</p>}
+        <div className="grid">{['bcrPlan', 'farPlan', 'landPlanRatio', 'pkU85', 'pkO85', 'shopDenom', 'disRatio', 'evRatio', 'commFactor', 'openRatio'].map(A)}</div>
+        <p className="note">공동주택 주차 적용 기준: {d.basis.parkText || '지역을 고르면 표시합니다'}</p>
 
         <h2 id="types" tabIndex={-1}>세대 타입 <small>엑셀 표를 복사해 칸에 붙여넣을 수 있습니다.</small></h2>
         <div className="scroll"><table className="types"><thead><tr><th>구분</th><th>타입명</th><th>전용면적 ㎡</th><th>세대수</th><th>벽체공용 ㎡</th><th><span className="sr">행 관리</span></th></tr></thead>
@@ -130,9 +164,19 @@ function App() {
           <label className="f"><span>교통영향평가 지역</span><select id="trafficArea" value={(inp.sido === '경기도' ? ['정비지역', '교통권역'] : ['읍·동', '면']).includes(inp.trafficArea) ? '' : inp.trafficArea} onChange={(e) => set('trafficArea')(e.target.value)}><option value="">모름</option>{inp.sido === '경기도' ? <><option value="읍·동">읍·동 지역</option><option value="면">면 지역</option></> : <><option value="정비지역">도시교통정비지역</option><option value="교통권역">교통권역</option></>}<option value="해당 없음">둘 다 아님</option></select></label>
         </div>
         {d.kinds.length > 0 && <fieldset id="fac" tabIndex={-1}><legend>계획에 포함한 주민공동시설</legend>{d.kinds.map((k) => <label key={k}><input type="checkbox" checked={!!inp.fac[k]} onChange={(e) => edit((x) => { x.fac[k] = e.target.checked; return x; })} />{k}</label>)}</fieldset>}
-        <details><summary>주차·주민공동시설 기준 바꾸기</summary>
-          <p className="note">적용 중: {d.basis.parkText || '지역을 고르면 표시합니다'}. 관할 주차장 조례와 주택 조례에서 확인한 값이 있으면 넣으세요. 세대당 값을 넣으면 구간별 기준을 대신합니다.</p>
-          <div className="grid">{F('pkU85', '85㎡ 이하 1대당', '㎡', d.basis.terms.u85 ? `적용 ${d.basis.terms.u85}` : '면적당 기준 없음')}{F('pkO85', '85㎡ 초과 1대당', '㎡', d.basis.terms.o85 ? `적용 ${d.basis.terms.o85}` : '면적당 기준 없음')}{F('pkMin30', '30㎡ 미만 세대당', '대', '비우면 60㎡ 이하 값')}{F('pkMin60', '60㎡ 이하 세대당', '대')}{F('pkMin', '60㎡ 초과 세대당', '대')}{F('pkMinOver', '85㎡ 초과 세대당', '대', '비우면 60㎡ 초과 값')}{F('shopDenom', '근생 1대당', '㎡', `적용 ${d.basis.den.v} (${d.basis.den.src})`)}{F('disRatio', '장애인전용 비율', '%', d.basis.disR.v ? `적용 ${d.basis.disR.v} (${d.basis.disR.src})` : '조례 2~4%')}{F('evRatio', '전기차 전용 비율', '%', '비우면 시·도 조례 5%')}{F('openRatio', '공개공지 비율', '%', '조례·지구단위계획')}{F('commFactor', '주민공동시설 조례 가감', '%', '75~125, 비우면 범위로 판정')}</div>
+        <h2 id="fin" tabIndex={-1}>사업수지 <small>일반 분양사업 기준, 부가가치세 제외. 분양가·토지비·공사비는 시장 값이라 기본값을 넣지 않습니다.</small></h2>
+        <div className="grid">
+          {F('f.price', '기본 분양가', '만원/3.3㎡', '공급면적 기준')}{inp.types.some((t) => t.grp === '임대') && F('f.rentPrice', '임대주택 매각가', '만원/3.3㎡', '공급면적 기준')}{(d.shopUp.v || 0) + (d.shopDn.v || 0) > 0 && F('f.shopPrice', '근생 분양가', '만원/3.3㎡', '근생 연면적 기준')}
+          {F('f.land', '토지비', '억원', '취득세 제외')}{F('f.build', '공사비', '만원/3.3㎡', '전체연면적 기준')}{F('f.design', '설계·감리비', '억원')}
+          {F('f.sell', '판매비', '%', '매출 대비')}{F('f.admin', '일반관리비', '억원')}{F('f.reserve', '예비비', '%', '공사비 대비')}
+          {F('f.loan', '대출금', '억원', '없으면 0')}{F('f.rate', '대출 금리', '%', '연 이율')}{F('f.months', '대출 기간', '개월', '전액을 전 기간 쓴 것으로 계산')}{F('f.fee', '대출 수수료', '%', '대출금 대비')}{F('f.other', '그 밖의 비용', '억원', '부담금, 보증 수수료 등')}
+        </div>
+        {d.N > 0 && <details><summary>타입별 분양가 따로 넣기</summary><div className="grid">{inp.types.map((t, i) => +t.ex > 0 && +t.n > 0 && <Field key={t.id} id={`price${i}`} label={t.name || `${i + 1}번째 타입`} v={t.price} on={(v) => setType(i, 'price', v)} unit="만원/3.3㎡" bad={isBad(t.price)} hint={`비우면 ${t.grp === '임대' ? '임대주택 매각가' : '기본 분양가'}`} />)}</div></details>}
+        <h2>세율과 부담금 <small>법령과 시·도 조례에서 자동으로 채웁니다. 다른 값이 있으면 바로 고치고, 해당하지 않으면 0을 넣으세요.</small></h2>
+        <div className="grid">{m.rates.map((r) => <Auto key={`${st.cur}-${r.key}`} x={r} raw={inp.f[r.k]} on={set(r.key)} none={{ transRate: '시·군·구를 고르면 채웁니다', transStd: '세대 타입과 최고 지상층수를 넣으면 채웁니다' }[r.k] || '세대 타입을 넣으면 채웁니다'} />)}</div>
+        <details><summary>세대당 주차 기준 바꾸기</summary>
+          <p className="note">적용 중: {d.basis.parkText || '지역을 고르면 표시합니다'}. 조례의 세대당 기준은 이미 계산에 들어 있습니다. 관할 주차장 조례와 주택 조례에서 확인한 값이 있으면 넣으세요. 세대당 값을 넣으면 구간별 기준을 대신합니다.</p>
+          <div className="grid">{F('pkMin30', '30㎡ 미만 세대당', '대', '비우면 60㎡ 이하 값')}{F('pkMin60', '60㎡ 이하 세대당', '대')}{F('pkMin', '60㎡ 초과 세대당', '대')}{F('pkMinOver', '85㎡ 초과 세대당', '대', '비우면 60㎡ 초과 값')}</div>
           <label className="check"><input id="ordOk" type="checkbox" checked={!!inp.ordOk} onChange={(e) => set('ordOk')(e.target.checked)} />관할 주차장 조례와 주택 조례를 직접 확인했고, 위 적용 기준보다 강한 기준이 없습니다.</label>
           <label className="f"><span>평형이 섞일 때 주차 비교 방식 (허가권자에게 확인한 경우)</span><select id="pkCmp" value={inp.pkCmp || ''} onChange={(e) => set('pkCmp')(e.target.value)}><option value="">모름 (큰 쪽으로 계산, 사이 값은 보류)</option><option value="합계">합계끼리 비교</option><option value="평형">평형마다 비교</option></select></label></details>
         <details><summary>개요 표기 항목</summary><div className="grid">{F('addr', '대지위치', '', '', { text: true, wide: true })}{F('zoneText', '지역지구 병기', '', '', { text: true, wide: true })}{F('use', '용도', '', '', { text: true, wide: true })}{F('road', '도로', '', '', { text: true })}{F('struct', '구조', '', '', { text: true })}{F('height', '최고높이', 'm')}</div></details>
@@ -140,6 +184,7 @@ function App() {
 
       <section className="sheet" aria-label="검토 결과">
         <div className="title"><h2>{inp.name || '검토안'}</h2><p>{!d.N ? '세대 타입의 전용면적과 세대수를 넣으면 계산을 시작합니다.' : ng.length ? <b className="red">부적합 {ng.length}건: {ng.map((x) => x.name).join(', ')}</b> : left ? `아직 판정하지 못한 항목이 ${left}건 있습니다.` : held ? `부적합 항목은 없으나 판단을 보류한 항목이 ${held}건 있습니다. 비고의 확인필요 내용을 확인하세요.` : pencils.length ? '부적합 항목은 없으나 추정값이 섞여 있습니다.' : '모든 항목을 입력값으로 판정했고 부적합이 없습니다.'}</p></div>
+        {m.ready && <p className="finsum"><button onClick={() => goto('finout')}>사업수지: {m.v.profit < 0 ? '손실' : '이익'} {E(Math.abs(m.v.profit))}억원, 매출 대비 {nf(m.v.margin, 1)}%{m.est ? ' (면적 추정)' : ''}</button></p>}
         {d.errs.length > 0 && <ul className="errs">{d.errs.map((x) => <li key={x}>{x}</li>)}</ul>}
         <table className="checks"><thead><tr><th>항목</th><th>기준</th><th>계획</th><th>판정</th></tr></thead><tbody>
           {d.checks.map((c) => { const L = LAW[c.law]; return [
@@ -147,7 +192,7 @@ function App() {
               <td>{c.req}{c.reqSrc && c.reqSrc !== '없음' && <small> {c.reqSrc}</small>}{c.note && <small className="nl">{c.note}</small>}</td>
               <td className="r">{['kind', 'green'].includes(c.id) ? '' : <Num x={c.plan} d={c.unit === '대' ? 0 : 2} unit={c.unit} range />}</td>
               <td className="v">{c.st === 'need' ? <button className="stamp need" onClick={() => goto(c.id === 'lift' ? (!(d.up > 0) ? 'up' : inp.approval === '건축허가' || inp.coreType === '복도형' || +inp.p.stairs > 0 ? 'p.lift' : 'p.stairs') : c.id === 'far' && d.farLim.v ? 'site' : c.id === 'bcr' && !d.bcrLim.v ? 'bcrPlan' : c.id === 'land' && !d.landLim.v ? 'landPlanRatio' : !d.N ? 'types' : FOCUS[c.id])}>입력하기</button> : <span className={`stamp ${c.st}`}>{VERDICT[c.st]}</span>}</td></tr>,
-            open === c.id && <tr key={c.id + 'l'} className="lawrow"><td colSpan={4}><b>{L.law} {L.art}{L.eff && ` (시행 ${L.eff})`}</b>{L.text ? <blockquote>{L.text}</blockquote> : <p>원문 확인필요</p>}<p>요약: {L.brief}</p></td></tr>]; })}
+            open === c.id && <tr key={c.id + 'l'} className="lawrow"><td colSpan={4}>{c.ord && <><b>{c.ord.law} {c.ord.art} (시행 {c.ord.eff})</b><blockquote>{c.ord.text}</blockquote></>}{(L.text || !c.ord) && <><b>{L.law} {L.art}{L.eff && ` (시행 ${L.eff})`}</b>{L.text ? <blockquote>{L.text}</blockquote> : <p>원문 확인필요</p>}</>}<p>요약: {L.brief}</p></td></tr>]; })}
         </tbody></table>
         {pencils.length > 0 && <p className="todo">추정으로 채운 값 {pencils.length}개: {pencils.map(([n, , t]) => <button key={n} onClick={() => goto(t)}>{n}</button>)}</p>}
 
@@ -165,11 +210,12 @@ function App() {
             {d.rows.map((r, i) => { const w = (v, s) => <Num x={{ v, src: s }} d={4} />, sup = [d.core.src, r.wallSrc].includes('추정') ? '추정' : '입력'; return <tr key={i}><th scope="row">{r.name || '-'}</th><td>{r.n}</td><td>{w(r.ex, '입력')}</td><td>{w(r.wall, r.wallSrc)}</td><td>{w(r.core, d.core.src)}</td><td>{w(r.supply, sup)}</td><td>{w(r.park === null ? null : r.etc + r.park, [d.etc.src, d.pk.src].includes('추정') ? '추정' : '입력')}</td><td>{w(r.contract, d.contract.src)}</td></tr>; })}</tbody>
             <tfoot><tr><th scope="row">합계</th><td>{nf(d.N, 0)}</td><td>{nf(d.EX, 4)}</td><td><Num x={d.wall} d={4} /></td><td><Num x={d.core} d={4} /></td><td><Num x={d.supply} d={4} /></td><td>{d.pk.v === null ? '' : <Num x={{ v: d.etc.v + d.pk.v, src: [d.etc.src, d.pk.src].includes('추정') ? '추정' : '입력' }} d={4} />}</td><td><Num x={d.contract} d={4} /></td></tr></tfoot></table></div>
         </>}
+        {m.used && <Finance m={m} />}
         {d.audit.length > 0 && <p className="audit">{d.audit.every((x) => x.ok) ? '검산 3건 일치' : <b className="red">검산 불일치: {d.audit.filter((x) => !x.ok).map((x) => x.name).join(', ')}</b>} <small>용도별 합계, 계약면적과 근생, 타입별 합을 서로 다른 순서로 더해 비교합니다.</small></p>}
-        <div className="basis"><p><span className="ink">검은 숫자</span>는 입력값과 그 계산 결과, <span className="pencil">연필 숫자</span>는 추정값입니다. 추정계수는 사업승인 완료 3개 단지 실적이며 표본이 적어 초기 검토용입니다.</p>
-          <p>법령 확인일 {LAW_CHECKED}. {d.basis.hasOrd ? `건폐율·용적률·조경 조례 자료 확인일 ${d.basis.ordChecked}.` : inp.sido ? '이 지역은 건폐율·용적률 조례 자료가 없습니다. 조례 확인필요.' : ''}{d.basis.hasOrd && old && <b className="red"> 확인한 지 90일이 지났습니다. 조례 개정 여부를 다시 확인하세요.</b>}</p>
+        <div className="basis"><p><span className="ink">검은 숫자</span>는 입력값과 그 계산 결과, <span className="pencil">연필 숫자</span>는 추정값입니다. 추정계수는 사업승인 완료 3개 단지와 전용 59㎡ 위주 단지 1곳의 실적에 여유를 더한 값이며 표본이 적어 초기 검토용입니다.</p>
+          <p>법령 확인일 {LAW_CHECKED}. {d.basis.hasOrd ? `건폐율·용적률 조례 자료 확인일 ${d.basis.ordChecked}. 조경·공개공지·주민공동시설 조례 확인일 ${LAW_CHECKED}.` : inp.sido ? '이 지역은 건폐율·용적률 조례 자료가 없습니다. 조례 확인필요.' : ''}{d.basis.hasOrd && old && <b className="red"> 확인한 지 90일이 지났습니다. 조례 개정 여부를 다시 확인하세요.</b>}</p>
           {d.basis.park ? <><p>주차장 조례: {d.basis.park.name} {d.basis.park.by} (시행 {d.basis.park.eff}, 확인일 {LAW_CHECKED}){d.basis.park.effNote && `. ${d.basis.park.effNote}`}</p>{d.basis.park.t && <blockquote>{d.basis.park.t}</blockquote>}</> : inp.si && <p><b className="red">주차장 조례 확인필요.</b> 이 지역은 부설주차장 설치기준 원문을 확인하지 못했습니다.</p>}
-          {d.basis.hasOrd && <ul>{[d.basis.ordBcr, d.basis.ordFar, d.basis.ordShop, d.basis.ordDis, d.basis.ordLand].filter(Boolean).map((x) => <li key={x}>{x}</li>)}{d.basis.ordNote && <li>{d.basis.ordNote}</li>}</ul>}
+          {d.basis.hasOrd && <ul>{[d.basis.ordBcr, d.basis.ordFar, d.basis.ordShop, d.basis.ordDis, d.basis.ordLand, d.basis.ordComm].filter(Boolean).map((x) => <li key={x}>{x}</li>)}{d.basis.ordNote && <li>{d.basis.ordNote}</li>}</ul>}
           <p>V{__VERSION__}. 개발자 : 최감용</p></div>
       </section>
     </main></>;
