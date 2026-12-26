@@ -47,11 +47,15 @@ export function count(rule, us, tb, own = {}) {
 
 const LAW_RULE = { base: 'law' };
 /** 인허가 유형에 따라 적용할 기준을 고른다.
-   sure: 기준이 확인됨 / hs: 법령 기준은 정해졌으나 주택 조례 강화 여부 미확인 / two: 두 기준 중 어느 쪽인지 미확인 / none: 조례 미확인 */
+   sure: 기준이 확인됨 / hs: 법령 기준은 정해졌으나 주택 조례 강화 여부 미확인 / two: 두 기준 중 어느 쪽인지 미확인
+   over: 조례 값이 규정 제27조제1항의 강화 한도를 넘어 유효한 기준인지 미확인 / none: 조례 미확인 */
 export function pickRule(approval, P) {
-  if (approval === '건축허가') return P?.permit ? { rule: P.permit, state: 'sure', src: '조례' } : { rule: LAW_RULE, state: 'none', src: '법령' };
-  if (P?.apr) return { rule: P.apr === 'permit' ? P.permit : P.apr, state: 'sure', src: '조례', by: P.aprSrc };
-  if (P?.aprAsk && P.permit) return { rule: LAW_RULE, alt: P.aprAlt || P.permit, state: 'two', src: '법령' };
+  if (approval === '건축허가') {
+    if (!P?.permit) return { rule: LAW_RULE, state: 'none', src: '법령' };
+    return P.permitAsk ? { rule: P.permit, alt: P.permitAlt, state: P.permitAlt ? 'two' : 'none', src: P.permitAlt ? '조례' : '법령', why: P.permitWhy } : { rule: P.permit, state: 'sure', src: '조례' };
+  }
+  if (P?.apr) return { rule: P.apr === 'permit' ? P.permit : P.apr, state: P.aprOver ? 'over' : 'sure', src: '조례', by: P.aprSrc, why: P.aprOver };
+  if (P?.aprAsk && P.permit) return { rule: LAW_RULE, alt: P.aprAlt || P.permit, state: 'two', src: '법령', why: P.aprWhy };
   return { rule: LAW_RULE, state: P?.hs === 'none' ? 'sure' : 'hs', src: '법령' };
 }
 
@@ -78,6 +82,10 @@ export function parking(inp, us, own, confirmed) {
   const law = us.length && tb ? count(LAW_RULE, us, tb).n : null;
   let state = typed || confirmed ? 'sure' : sel.state, alt = null;
   if (state === 'two' && us.length) alt = count(sel.alt, us, tb)?.n ?? null;
+  /* 두 기준의 결과가 같으면 어느 쪽을 적용해도 대수가 같으므로 확정된 것으로 본다 */
+  if (state === 'two' && !P.loose && alt !== null && alt === r?.n) state = 'sure';
+  /* 제주는 행정시를 규정 제27조 표의 시지역(다목)으로 보는지 미확인. 낮은 쪽(라목) 대수를 함께 구한다 */
+  const low = P?.aprLow && inp.approval !== '건축허가' && state === 'sure' && !typed && !confirmed && us.length ? count(LAW_RULE, us, PARK_TABLE['라']).n : null;
   if (!tb && sel.rule.base === 'law' && !typed) state = 'none';
-  return { region, tb, P, rule: sel.rule, terms: terms(sel.rule, tb, own), by: typed ? '' : sel.by || '', loose: !!P?.loose, state, r, law, alt, src: typed ? '직접 입력' : confirmed && sel.state !== 'sure' ? '법령, 조례 직접 확인' : sel.src, text: typed ? '직접 입력한 기준' : describe(sel.rule, tb) };
+  return { region, tb, P, rule: sel.rule, terms: terms(sel.rule, tb, own), by: typed ? '' : sel.by || '', loose: !!P?.loose, why: sel.why || '', state, r, law, alt, low, src: typed ? '직접 입력' : confirmed && sel.state !== 'sure' ? '법령, 조례 직접 확인' : sel.src, text: typed ? '직접 입력한 기준' : describe(sel.rule, tb) };
 }
