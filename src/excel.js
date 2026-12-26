@@ -100,8 +100,8 @@ export function buildWorkbook(inp, d, version) {
   put('N4:O4', '관리사무소 등', 'H'); put('P4:S4', d.officeReq === null ? '50세대 미만' : F(`MIN(100,10+(D${rt}-50)*0.05)`, d.officeReq), 'C', { fmt: '#,##0.00" ㎡ 이상"' });
   put('T4:U4', d.officeReq === null ? '-' : plan(d.pv.office), 'R', { fmt: A4, shrink: true }); put('V4:W4', '(규정제28조)', 'C', { sz: 9 });
   put('N5:N12', '주   민\n공동시설', 'H', { wrap: true });
-  const cf = d.commReq === null ? 1 : d.commReq / (d.N < 1000 ? d.N * 2.5 : 500 + d.N * 2), k = Math.round(cf * 1e4) / 1e4, kx = k === 1 ? '' : `*${k}`;
-  put('P5:S11', d.commReq === null ? '100세대 미만' : F(`IF(D${rt}<1000,D${rt}*2.5,500+D${rt}*2)${kx}`, d.commReq), 'C', { fmt: '#,##0.00" ㎡ 이상"' });
+  const flat = d.basis.auto.commFlat && !d.basis.std.find((x) => x.key === 'commFactor').own, cf = d.commReq === null ? 1 : d.commReq / (d.N < 1000 || flat ? d.N * 2.5 : 500 + d.N * 2), k = Math.round(cf * 1e4) / 1e4, kx = k === 1 ? '' : `*${k}`;
+  put('P5:S11', d.commReq === null ? '100세대 미만' : F(`${flat ? `D${rt}*2.5` : `IF(D${rt}<1000,D${rt}*2.5,500+D${rt}*2)`}${kx}`, d.commReq), 'C', { fmt: '#,##0.00" ㎡ 이상"' });
   for (let i = 0; i < 7; i++) { const r = 5 + i, nm = d.kinds[i]; put(`O${r}`, nm, 'H'); put(`T${r}:U${r}`, nm ? (inp.fac?.[nm] ? '설치' : NEED) : null); }
   put('V5:W11', '(규정제55조의2)', 'C', { sz: 9 }); put('O12', '합    계', 'H'); put('P12:S12', null); put('T12:U12', d.commReq === null && d.pv.comm === null ? '-' : plan(d.pv.comm), 'R', { fmt: A4, shrink: true }); put('V12:W12', null);
   const road = d.checks.find((c) => c.id === 'road').req;
@@ -157,7 +157,7 @@ export function buildWorkbook(inp, d, version) {
   const nf = (x) => x.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
   d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, VERDICT[c.st], c.note || '', [c.ord && `${c.ord.law} ${c.ord.art} (시행 ${c.ord.eff})`, (g.text || !c.ord) && `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`].filter(Boolean).join('\n'), [c.ord?.text, g.text].filter(Boolean).join('\n') || '조례 원문 확인필요']); });
   w2.addRow([]); line(['법규 기준값', '적용값', '조례·법령 자동값', '구분', '확인 사항', '', '자동값의 근거'], true);
-  d.basis.std.forEach((x) => line([x.label, x.v === null ? '-' : `${nf(x.v)}${x.unit}`, x.auto === null ? '-' : `${nf(x.auto)}${x.unit}`, x.own ? '직접 입력' : x.v === null ? (x.key === 'openRatio' && d.checks.find((c) => c.id === 'open').st === 'na' ? '대상 아님' : '확인필요') : '자동', x.note, '', x.ref]));
+  d.basis.std.forEach((x) => line([x.label, x.v === null ? '-' : `${nf(x.v)}${x.unit}`, x.auto === null ? '-' : `${nf(x.auto)}${x.unit}`, x.own ? '직접 입력' : x.v === null ? (x.key === 'openRatio' && d.checks.find((c) => c.id === 'open').st === 'na' ? '대상 아님' : '확인필요') : x.law ? '자동(상위 기준)' : '자동', x.note, '', x.ref]));
   w2.addRow([]); line(['검산', '차이', '결과', '', '', '', ''], true);
   d.audit.forEach((x) => line([x.name, Number(x.diff.toFixed(6)), x.ok ? '일치' : '불일치', '', '', '', '']));
   w2.addRow([]); line(['추정계수', '하한 ~ 기본 ~ 상한', '단위', '', '사업승인 완료 3개 단지와 전용 59㎡ 위주 단지 1곳의 실적에 여유를 더한 값. 표본이 적어 초기 검토용', '', ''], true);

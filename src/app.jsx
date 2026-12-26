@@ -35,7 +35,7 @@ function Auto({ x, raw, on, none }) {
   const change = (v) => { setDraft(v); const same = v.trim() !== '' && Number(v.replace(/[,\s]/g, '')) === x.auto; on(same ? '' : v); };
   return <div className={`f auto${typed ? ' own' : ''}`}>
     <label><span>{x.label}</span><span className={`box${isBad(raw) ? ' bad' : ''}`}><input id={x.key} className="n" inputMode="decimal" autoComplete="off" value={shown} aria-describedby={`${x.key}-s`} onFocus={(e) => e.target.select()} onChange={(e) => change(e.target.value)} onBlur={() => setDraft(null)} /><i>{x.unit}</i></span></label>
-    <em id={`${x.key}-s`}>{typed ? <><b>직접 입력</b>{x.auto !== null ? <button type="button" onClick={() => { setDraft(null); on(''); }}>자동값 {x.auto}{x.unit}로</button> : ''}</> : x.auto !== null ? <><b>자동</b><span>{x.ref}</span></> : <span className="ask">{none}</span>}{!typed && x.note && x.auto !== null && <span className="ask">{x.note}</span>}</em></div>;
+    <em id={`${x.key}-s`}>{typed ? <><b>직접 입력</b>{x.auto !== null ? <button type="button" onClick={() => { setDraft(null); on(''); }}>자동값 {x.auto}{x.unit}로</button> : ''}</> : x.auto !== null ? <><b>{x.law ? '상위 기준' : '자동'}</b><span>{x.ref}</span></> : <span className="ask">{none}</span>}{!typed && x.note && x.auto !== null && <span className="ask">{x.note}</span>}</em></div>;
 }
 const isBad = (v) => String(v ?? '').trim() !== '' && !(Number(String(v).replace(/[,\s]/g, '')) >= 0);
 
