@@ -154,6 +154,13 @@ test('법규검토 엔진 대조로 바뀐 지역', () => {
   assert.equal(chk(cars('경기도', '평택시', '사업계획승인', [[84, 100]], { ...shop, p: { park: '500', parkShop: '10' } }), 'park').st, 'hold');
   assert.equal(chk(cars('경기도', '김포시', '사업계획승인', [[84, 100]], { ...shop, p: { park: '500', parkShop: '10' } }), 'park').st, 'ok');
 });
+test('관리지역·섬 지역 조건은 해당할 수 있을 때 비고에 나온다', () => {
+  const note = (sido, si, zone, ap = '건축허가') => chk(cars(sido, si, ap, [[84, 100]], { zone }), 'park').note;
+  const at = Object.entries(PARK).filter(([, v]) => v.area).map(([k]) => k.split('|')); assert.equal(at.length, 14);
+  for (const [a, b] of at) assert.deepEqual(['', '기타', '2종일반', '준주거'].map((z) => /관리지역/.test(note(a, b, z))), [true, true, false, false], b);
+  for (const z of ['', '기타', '1종일반', '2종일반', '3종일반', '준주거']) assert.match(note('전남광주통합특별시', '신안군', z), /섬 지역/);
+  assert.doesNotMatch(note('강원특별자치도', '양구군', '기타', '사업계획승인'), /관리지역/); // 근생 없는 승인 대상은 규정 제27조만 적용
+});
 test('주차 자료: 형식과 지역 이름', () => {
   const S = Object.fromEntries(Object.entries(SIDO_SGG));
   for (const [k, v] of Object.entries(PARK)) {
