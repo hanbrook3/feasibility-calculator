@@ -155,7 +155,9 @@ export function buildWorkbook(inp, d, version) {
   const line = (v, h) => { const r = w2.addRow(v); r.eachCell({ includeEmpty: true }, (c) => { c.font = { name: FB, size: 10, bold: !!h }; c.alignment = { vertical: 'top', wrapText: true }; c.border = ['left', 'right', 'top', 'bottom'].reduce((s, x) => ({ ...s, [x]: { style: 'thin' } }), {}); if (h) c.fill = HDR; }); };
   line(['항목', '기준', '계획', '판정', '비고', '근거', '원문 (법제처 조회 문구 인용)'], true);
   const nf = (x) => x.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
-  d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, VERDICT[c.st], c.note || '', `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`, g.text || '조례 원문 확인필요']); });
+  d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, VERDICT[c.st], c.note || '', [c.ord && `${c.ord.law} ${c.ord.art} (시행 ${c.ord.eff})`, (g.text || !c.ord) && `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`].filter(Boolean).join('\n'), [c.ord?.text, g.text].filter(Boolean).join('\n') || '조례 원문 확인필요']); });
+  w2.addRow([]); line(['법규 기준값', '적용값', '조례·법령 자동값', '구분', '확인 사항', '', '자동값의 근거'], true);
+  d.basis.std.forEach((x) => line([x.label, x.v === null ? '-' : `${nf(x.v)}${x.unit}`, x.auto === null ? '-' : `${nf(x.auto)}${x.unit}`, x.own ? '직접 입력' : x.v === null ? (x.key === 'openRatio' && d.checks.find((c) => c.id === 'open').st === 'na' ? '대상 아님' : '확인필요') : '자동', x.note, '', x.ref]));
   w2.addRow([]); line(['검산', '차이', '결과', '', '', '', ''], true);
   d.audit.forEach((x) => line([x.name, Number(x.diff.toFixed(6)), x.ok ? '일치' : '불일치', '', '', '', '']));
   w2.addRow([]); line(['추정계수', '하한 ~ 기본 ~ 상한', '단위', '', '사업승인 완료 3개 단지와 전용 59㎡ 위주 단지 1곳의 실적에 여유를 더한 값. 표본이 적어 초기 검토용', '', ''], true);

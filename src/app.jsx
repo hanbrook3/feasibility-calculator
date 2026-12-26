@@ -28,6 +28,15 @@ function Field({ id, label, v, on, unit, hint, text, wide, bad }) {
     <span className={`box${bad ? ' bad' : ''}`}><input id={id} value={v ?? ''} onChange={(e) => on(e.target.value)} inputMode={text ? 'text' : 'decimal'} className={text ? '' : 'n'} autoComplete="off" />{unit && <i>{unit}</i>}</span>
     {hint && <em>{hint}</em>}</label>;
 }
+/* 자동으로 채운 기준값. 칸에 보이는 값을 바로 고칠 수 있고, 비우거나 자동값과 같게 적으면 자동으로 돌아간다 */
+function Auto({ x, raw, on, none }) {
+  const [draft, setDraft] = useState(null);
+  const typed = String(raw ?? '').trim() !== '', shown = draft ?? (typed ? raw : x.auto ?? '');
+  const change = (v) => { setDraft(v); const same = v.trim() !== '' && Number(v.replace(/[,\s]/g, '')) === x.auto; on(same ? '' : v); };
+  return <div className={`f auto${typed ? ' own' : ''}`}>
+    <label><span>{x.label}</span><span className={`box${isBad(raw) ? ' bad' : ''}`}><input id={x.key} className="n" inputMode="decimal" autoComplete="off" value={shown} aria-describedby={`${x.key}-s`} onFocus={(e) => e.target.select()} onChange={(e) => change(e.target.value)} onBlur={() => setDraft(null)} /><i>{x.unit}</i></span></label>
+    <em id={`${x.key}-s`}>{typed ? <><b>직접 입력</b>{x.auto !== null ? <button type="button" onClick={() => { setDraft(null); on(''); }}>자동값 {x.auto}{x.unit}로</button> : ''}</> : x.auto !== null ? <><b>자동</b><span>{x.ref}</span></> : <span className="ask">{none}</span>}{!typed && x.note && x.auto !== null && <span className="ask">{x.note}</span>}</em></div>;
+}
 const isBad = (v) => String(v ?? '').trim() !== '' && !(Number(String(v).replace(/[,\s]/g, '')) >= 0);
 
 function App() {
@@ -71,7 +80,11 @@ function App() {
   const sgg = SIDO_SGG[inp.sido] || [];
   const F = (k, label, unit, hint, o = {}) => { const [a, b] = k.split('.'); const v = b ? inp[a][b] : inp[a]; return <Field key={k} id={k} label={label} v={v} on={set(k)} unit={unit} hint={hint} bad={!o.text && isBad(v)} {...o} />; };
   const estHint = (x, k) => (x.src === '추정' ? `비움: ${nf(x.v)}㎡로 추정` : x.src === '입력' ? '' : `비우면 ${EST[k].unit} 실적으로 추정`);
-  const lim = (l, u) => (l.src === '조례' ? `비움: 조례 ${l.v}${u} 적용` : l.src === '직접 입력' ? '직접 입력값 적용' : '조례 자료 없음. 직접 입력');
+  const std = Object.fromEntries(d.basis.std.map((x) => [x.key, x])), openCk = d.checks.find((c) => c.id === 'open');
+  const warnOwn = () => owns.length && setMsg(`직접 입력한 기준값 ${owns.length}개(${owns.map((x) => x.label).join(', ')})는 지역을 바꿔도 그대로 적용됩니다. 확인하세요.`);
+  const NONE = { bcrPlan: inp.zone ? '조례 확인필요. 직접 입력하세요' : '용도지역을 고르면 채웁니다', farPlan: inp.zone ? '조례 확인필요. 직접 입력하세요' : '용도지역을 고르면 채웁니다', landPlanRatio: std.landPlanRatio.note || '조례 확인필요. 직접 입력하세요', shopDenom: '조례 확인필요. 비우면 법령 200㎡로 계산하고 판단을 보류합니다', disRatio: '조례 확인필요. 비우면 법령 범위 2~4%로 판정합니다', commFactor: '조례 확인필요. 비우면 75~125% 범위로 판정합니다', openRatio: `${openCk.req}. 지정된 비율이 있으면 입력하세요`, pkU85: '면적당 기준 없음', pkO85: '면적당 기준 없음' };
+  const A = (k) => <Auto key={`${st.cur}-${k}`} x={std[k]} raw={inp[k]} on={set(k)} none={!inp.si && k !== 'openRatio' ? '시·군·구를 고르면 채웁니다' : NONE[k]} />;
+  const filled = d.basis.std.filter((x) => !x.own && x.v !== null).length, owns = d.basis.std.filter((x) => x.own);
   const old = (Date.now() - new Date(d.basis.ordChecked || Date.now())) / 864e5 > 90;
 
   return <>
@@ -96,14 +109,16 @@ function App() {
         <h2>대지와 규모</h2>
         <div className="grid">
           {F('name', '사업명', '', '', { text: true, wide: true })}
-          <label className="f"><span>시·도</span><select id="sido" value={inp.sido} onChange={(e) => edit((x) => ({ ...x, sido: e.target.value, si: '' }))}><option value="">선택</option>{Object.keys(SIDO_SGG).map((x) => <option key={x}>{x}</option>)}</select></label>
-          <label className="f"><span>시·군·구</span><select id="si" value={inp.si} onChange={(e) => set('si')(e.target.value)}><option value="">선택</option>{sgg.map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label className="f"><span>시·도</span><select id="sido" value={inp.sido} onChange={(e) => { edit((x) => ({ ...x, sido: e.target.value, si: '' })); warnOwn(); }}><option value="">선택</option>{Object.keys(SIDO_SGG).map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label className="f"><span>시·군·구</span><select id="si" value={inp.si} onChange={(e) => { set('si')(e.target.value); warnOwn(); }}><option value="">선택</option>{sgg.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label className="f"><span>용도지역</span><select id="zone" value={inp.zone} onChange={(e) => set('zone')(e.target.value)}><option value="">선택</option>{['1종일반', '2종일반', '3종일반', '준주거'].map((x) => <option key={x} value={x}>{x === '준주거' ? '준주거지역' : `제${x}주거지역`}</option>)}<option value="기타">그 밖의 지역 (한도 직접 입력)</option></select></label>
           <label className="f"><span>인허가 유형</span><select id="approval" value={inp.approval} onChange={(e) => set('approval')(e.target.value)}><option>사업계획승인</option><option>건축허가</option></select></label>
           {F('site', '실사용 대지면적', '㎡')}{F('up', '최고 지상층수', '층')}{F('down', '지하층수', '층')}
         </div>
-        <h2>한도 <small>지구단위계획 지침이 있으면 입력하세요. 조례보다 먼저 적용합니다.</small></h2>
-        <div className="grid">{F('bcrPlan', '건폐율', '%', lim(d.bcrLim, '%'))}{F('farPlan', '용적률', '%', lim(d.farLim, '%'))}{F('landPlanRatio', '조경 비율', '%', lim(d.landLim, '%'))}</div>
+        <h2>법규 기준값 <small>지역과 용도지역을 고르면 조례와 법령에서 자동으로 채웁니다. 지구단위계획 지침 등 다른 기준이 있으면 칸을 바로 고치세요. 고친 값을 먼저 적용합니다.</small></h2>
+        {inp.si && <p className="note stdsum">자동 {filled}개, 직접 입력 {owns.length}개{owns.length > 0 && <button onClick={() => { edit((x) => { owns.forEach((o) => { x[o.key] = ''; }); return x; }); setMsg('직접 입력한 기준값을 모두 자동값으로 바꿨습니다. ‘되돌리기’로 복구할 수 있습니다.'); }}>모두 자동값으로</button>}</p>}
+        <div className="grid">{['bcrPlan', 'farPlan', 'landPlanRatio', 'pkU85', 'pkO85', 'shopDenom', 'disRatio', 'evRatio', 'commFactor', 'openRatio'].map(A)}</div>
+        <p className="note">공동주택 주차 적용 기준: {d.basis.parkText || '지역을 고르면 표시합니다'}</p>
 
         <h2 id="types" tabIndex={-1}>세대 타입 <small>엑셀 표를 복사해 칸에 붙여넣을 수 있습니다.</small></h2>
         <div className="scroll"><table className="types"><thead><tr><th>구분</th><th>타입명</th><th>전용면적 ㎡</th><th>세대수</th><th>벽체공용 ㎡</th><th><span className="sr">행 관리</span></th></tr></thead>
@@ -130,9 +145,9 @@ function App() {
           <label className="f"><span>교통영향평가 지역</span><select id="trafficArea" value={(inp.sido === '경기도' ? ['정비지역', '교통권역'] : ['읍·동', '면']).includes(inp.trafficArea) ? '' : inp.trafficArea} onChange={(e) => set('trafficArea')(e.target.value)}><option value="">모름</option>{inp.sido === '경기도' ? <><option value="읍·동">읍·동 지역</option><option value="면">면 지역</option></> : <><option value="정비지역">도시교통정비지역</option><option value="교통권역">교통권역</option></>}<option value="해당 없음">둘 다 아님</option></select></label>
         </div>
         {d.kinds.length > 0 && <fieldset id="fac" tabIndex={-1}><legend>계획에 포함한 주민공동시설</legend>{d.kinds.map((k) => <label key={k}><input type="checkbox" checked={!!inp.fac[k]} onChange={(e) => edit((x) => { x.fac[k] = e.target.checked; return x; })} />{k}</label>)}</fieldset>}
-        <details><summary>주차·주민공동시설 기준 바꾸기</summary>
-          <p className="note">적용 중: {d.basis.parkText || '지역을 고르면 표시합니다'}. 관할 주차장 조례와 주택 조례에서 확인한 값이 있으면 넣으세요. 세대당 값을 넣으면 구간별 기준을 대신합니다.</p>
-          <div className="grid">{F('pkU85', '85㎡ 이하 1대당', '㎡', d.basis.terms.u85 ? `적용 ${d.basis.terms.u85}` : '면적당 기준 없음')}{F('pkO85', '85㎡ 초과 1대당', '㎡', d.basis.terms.o85 ? `적용 ${d.basis.terms.o85}` : '면적당 기준 없음')}{F('pkMin30', '30㎡ 미만 세대당', '대', '비우면 60㎡ 이하 값')}{F('pkMin60', '60㎡ 이하 세대당', '대')}{F('pkMin', '60㎡ 초과 세대당', '대')}{F('pkMinOver', '85㎡ 초과 세대당', '대', '비우면 60㎡ 초과 값')}{F('shopDenom', '근생 1대당', '㎡', `적용 ${d.basis.den.v} (${d.basis.den.src})`)}{F('disRatio', '장애인전용 비율', '%', d.basis.disR.v ? `적용 ${d.basis.disR.v} (${d.basis.disR.src})` : '조례 2~4%')}{F('evRatio', '전기차 전용 비율', '%', '비우면 시·도 조례 5%')}{F('openRatio', '공개공지 비율', '%', '조례·지구단위계획')}{F('commFactor', '주민공동시설 조례 가감', '%', '75~125, 비우면 범위로 판정')}</div>
+        <details><summary>세대당 주차 기준 바꾸기</summary>
+          <p className="note">적용 중: {d.basis.parkText || '지역을 고르면 표시합니다'}. 조례의 세대당 기준은 이미 계산에 들어 있습니다. 관할 주차장 조례와 주택 조례에서 확인한 값이 있으면 넣으세요. 세대당 값을 넣으면 구간별 기준을 대신합니다.</p>
+          <div className="grid">{F('pkMin30', '30㎡ 미만 세대당', '대', '비우면 60㎡ 이하 값')}{F('pkMin60', '60㎡ 이하 세대당', '대')}{F('pkMin', '60㎡ 초과 세대당', '대')}{F('pkMinOver', '85㎡ 초과 세대당', '대', '비우면 60㎡ 초과 값')}</div>
           <label className="check"><input id="ordOk" type="checkbox" checked={!!inp.ordOk} onChange={(e) => set('ordOk')(e.target.checked)} />관할 주차장 조례와 주택 조례를 직접 확인했고, 위 적용 기준보다 강한 기준이 없습니다.</label>
           <label className="f"><span>평형이 섞일 때 주차 비교 방식 (허가권자에게 확인한 경우)</span><select id="pkCmp" value={inp.pkCmp || ''} onChange={(e) => set('pkCmp')(e.target.value)}><option value="">모름 (큰 쪽으로 계산, 사이 값은 보류)</option><option value="합계">합계끼리 비교</option><option value="평형">평형마다 비교</option></select></label></details>
         <details><summary>개요 표기 항목</summary><div className="grid">{F('addr', '대지위치', '', '', { text: true, wide: true })}{F('zoneText', '지역지구 병기', '', '', { text: true, wide: true })}{F('use', '용도', '', '', { text: true, wide: true })}{F('road', '도로', '', '', { text: true })}{F('struct', '구조', '', '', { text: true })}{F('height', '최고높이', 'm')}</div></details>
@@ -147,7 +162,7 @@ function App() {
               <td>{c.req}{c.reqSrc && c.reqSrc !== '없음' && <small> {c.reqSrc}</small>}{c.note && <small className="nl">{c.note}</small>}</td>
               <td className="r">{['kind', 'green'].includes(c.id) ? '' : <Num x={c.plan} d={c.unit === '대' ? 0 : 2} unit={c.unit} range />}</td>
               <td className="v">{c.st === 'need' ? <button className="stamp need" onClick={() => goto(c.id === 'lift' ? (!(d.up > 0) ? 'up' : inp.approval === '건축허가' || inp.coreType === '복도형' || +inp.p.stairs > 0 ? 'p.lift' : 'p.stairs') : c.id === 'far' && d.farLim.v ? 'site' : c.id === 'bcr' && !d.bcrLim.v ? 'bcrPlan' : c.id === 'land' && !d.landLim.v ? 'landPlanRatio' : !d.N ? 'types' : FOCUS[c.id])}>입력하기</button> : <span className={`stamp ${c.st}`}>{VERDICT[c.st]}</span>}</td></tr>,
-            open === c.id && <tr key={c.id + 'l'} className="lawrow"><td colSpan={4}><b>{L.law} {L.art}{L.eff && ` (시행 ${L.eff})`}</b>{L.text ? <blockquote>{L.text}</blockquote> : <p>원문 확인필요</p>}<p>요약: {L.brief}</p></td></tr>]; })}
+            open === c.id && <tr key={c.id + 'l'} className="lawrow"><td colSpan={4}>{c.ord && <><b>{c.ord.law} {c.ord.art} (시행 {c.ord.eff})</b><blockquote>{c.ord.text}</blockquote></>}{(L.text || !c.ord) && <><b>{L.law} {L.art}{L.eff && ` (시행 ${L.eff})`}</b>{L.text ? <blockquote>{L.text}</blockquote> : <p>원문 확인필요</p>}</>}<p>요약: {L.brief}</p></td></tr>]; })}
         </tbody></table>
         {pencils.length > 0 && <p className="todo">추정으로 채운 값 {pencils.length}개: {pencils.map(([n, , t]) => <button key={n} onClick={() => goto(t)}>{n}</button>)}</p>}
 
@@ -167,9 +182,9 @@ function App() {
         </>}
         {d.audit.length > 0 && <p className="audit">{d.audit.every((x) => x.ok) ? '검산 3건 일치' : <b className="red">검산 불일치: {d.audit.filter((x) => !x.ok).map((x) => x.name).join(', ')}</b>} <small>용도별 합계, 계약면적과 근생, 타입별 합을 서로 다른 순서로 더해 비교합니다.</small></p>}
         <div className="basis"><p><span className="ink">검은 숫자</span>는 입력값과 그 계산 결과, <span className="pencil">연필 숫자</span>는 추정값입니다. 추정계수는 사업승인 완료 3개 단지와 전용 59㎡ 위주 단지 1곳의 실적에 여유를 더한 값이며 표본이 적어 초기 검토용입니다.</p>
-          <p>법령 확인일 {LAW_CHECKED}. {d.basis.hasOrd ? `건폐율·용적률·조경 조례 자료 확인일 ${d.basis.ordChecked}.` : inp.sido ? '이 지역은 건폐율·용적률 조례 자료가 없습니다. 조례 확인필요.' : ''}{d.basis.hasOrd && old && <b className="red"> 확인한 지 90일이 지났습니다. 조례 개정 여부를 다시 확인하세요.</b>}</p>
+          <p>법령 확인일 {LAW_CHECKED}. {d.basis.hasOrd ? `건폐율·용적률 조례 자료 확인일 ${d.basis.ordChecked}. 조경·공개공지·주민공동시설 조례 확인일 ${LAW_CHECKED}.` : inp.sido ? '이 지역은 건폐율·용적률 조례 자료가 없습니다. 조례 확인필요.' : ''}{d.basis.hasOrd && old && <b className="red"> 확인한 지 90일이 지났습니다. 조례 개정 여부를 다시 확인하세요.</b>}</p>
           {d.basis.park ? <><p>주차장 조례: {d.basis.park.name} {d.basis.park.by} (시행 {d.basis.park.eff}, 확인일 {LAW_CHECKED}){d.basis.park.effNote && `. ${d.basis.park.effNote}`}</p>{d.basis.park.t && <blockquote>{d.basis.park.t}</blockquote>}</> : inp.si && <p><b className="red">주차장 조례 확인필요.</b> 이 지역은 부설주차장 설치기준 원문을 확인하지 못했습니다.</p>}
-          {d.basis.hasOrd && <ul>{[d.basis.ordBcr, d.basis.ordFar, d.basis.ordShop, d.basis.ordDis, d.basis.ordLand].filter(Boolean).map((x) => <li key={x}>{x}</li>)}{d.basis.ordNote && <li>{d.basis.ordNote}</li>}</ul>}
+          {d.basis.hasOrd && <ul>{[d.basis.ordBcr, d.basis.ordFar, d.basis.ordShop, d.basis.ordDis, d.basis.ordLand, d.basis.ordComm].filter(Boolean).map((x) => <li key={x}>{x}</li>)}{d.basis.ordNote && <li>{d.basis.ordNote}</li>}</ul>}
           <p>V{__VERSION__}. 개발자 : 최감용</p></div>
       </section>
     </main></>;
