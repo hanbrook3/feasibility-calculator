@@ -8,7 +8,7 @@ const FH = '나눔고딕 ExtraBold', FB = '나눔고딕', RED = 'FFC00000';
 const A4 = '#,##0.0000_);[Red]\\(#,##0.0000\\)', CAR = '#,##0\\ "대"', PCT = '0.00" % "';
 const COLW = { A: 3.55, B: 6.44, C: 10.11, D: 6.78, E: 4.66, F: 3, G: 9.78, H: 3.22, I: 6.78, J: 5.66, K: 12.66, L: 10.55, M: 2.33, N: 8.11, O: 15.22, P: 11.33, Q: 7.44, R: 5.55, S: 13.11, T: 6.78, U: 6.78, V: 6.78, W: 7.22, X: 3.44 };
 const NEED = '확인필요';
-export const VERDICT = { ok: '적합', ng: '부적합', est: '추정상 적합', hold: '판단 보류', need: '입력 필요', na: '해당 없음' };
+export const VERDICT = { ok: '적합', ng: '부적합', est: '추정상 적합', hold: '판단 보류', need: '입력 필요', duty: '대상', na: '해당 없음' };
 
 const each = (ws, rng, fn) => {
   const [a, b = a] = rng.split(':'), p = ws.getCell(a), q = ws.getCell(b);
@@ -61,15 +61,21 @@ export function buildWorkbook(inp, d, version) {
 
   /* 주차 */
   const refs = d.rows.map((t, i) => ({ t, r: r0 + i }));
-  const u = d.basis.u85.v, o = d.basis.o85.v;
+  const pt = d.basis.terms;
   const j = (xs, f) => xs.map(f).join('+') || '0';
   put('B20:B26', '주\n차\n대\n수', 'H', { wrap: true }); put('C20', '용도', 'H'); put('D20:H20', '설치기준'); put('I20:J20', '법정주차대수', 'C', { shrink: true }); put('K20:L20', '계획주차대수');
-  put('C21:C24', '공동주택', 'H'); put('D21:E21', '세대기준'); put('F21:H21', `${d.basis.min.v}대 (60㎡이하 ${d.basis.min60.v}대)`, 'C', { sz: 8, wrap: true });
-  put('I21:J21', F(j(refs, ({ t, r }) => `D${r}*${t.ex <= 60 ? d.basis.min60.v : d.basis.min.v}`), d.parkMin), 'C', { fmt: '#,##0.0' });
-  put('D22:E22', '면적기준'); put('F22:H22', `85㎡이하 1/${u ?? '?'}\n초과 1/${o ?? '?'}`, 'C', { sz: 8, wrap: true });
-  put('I22:J22', d.parkArea === null ? NEED : F(j(refs, ({ t, r }) => `D${r}*G${r}/${t.ex <= 85 ? u : o}`), d.parkArea), 'C', { fmt: '#,##0.0' });
-  put('D23:E23', '적용'); put('F23:H23', '큰 값, 끝수 올림', 'C', { sz: 9 }); put('I23:J23', null);
-  put('D24:H24', '소 계'); put('I24:J24', d.parkHousing === null ? NEED : F('ROUNDUP(ROUND(MAX(I21:J22),6),0)', d.parkHousing), 'C', { fmt: CAR });
+  put('C21:C24', '공동주택', 'H'); put('D21:E21', '세대기준');
+  /* 세대기준 = 구간별 세대당 대수. 규정의 세대당 하한(1대, 60㎡ 이하 0.7대)도 함께 비교한다 */
+  const bandF = ({ t, r }) => { const b = pt.band(t.ex), x = b.per ? `${b.plus ? `${b.plus}+` : ''}${b.gfa ? `(N${r}+P${r})` : `G${r}`}*${b.k || 1}/${b.per}` : ''; return `D${r}*${x ? (b.r ? `MAX(${b.r},${x})` : `(${x})`) : b.r || 0}`; };
+  const floorF = j(refs, ({ t, r }) => `D${r}*${pt.floor(t.ex)}`), bandsF = j(refs, bandF);
+  const bandText = [...new Set(refs.map(({ t }) => { const b = pt.band(t.ex); return `${t.ex}㎡: ${[b.r || pt.floor(t.ex) ? `${Math.max(b.r || 0, pt.mult > 1 ? 0 : pt.floor(t.ex))}대` : '', b.per ? `${b.plus ? `${b.plus}+` : ''}1/${Number((b.per / (b.k || 1)).toFixed(2))}` : ''].filter(Boolean).join(', ')}`; }))];
+  put('F21:H21', bandText.length > 2 ? '구간별 (검토내역 참조)' : bandText.join('\n'), 'C', { sz: 7, wrap: true });
+  put('I21:J21', d.parkUnit === null ? NEED : F(pt.law && pt.mult === 1 ? `MAX(${bandsF},${floorF})` : bandsF, d.parkUnit), 'C', { fmt: '#,##0.0' });
+  put('D22:E22', '면적기준'); put('F22:H22', pt.byArea ? `85㎡이하 1/${pt.u85 ?? '?'}\n초과 1/${pt.o85 ?? '?'}` : pt.gfa ? `시설면적 1/${pt.gfa}` : '해당 없음', 'C', { sz: 8, wrap: true });
+  const areaF = pt.byArea ? j(refs, ({ t, r }) => (pt.coef(t.ex) ? `D${r}*G${r}/${pt.coef(t.ex)}` : '0')) : pt.gfa ? j(refs, ({ r }) => `D${r}*(N${r}+P${r})/${pt.gfa}`) : '';
+  put('I22:J22', d.parkArea === null ? (d.parkHousing === null ? NEED : '-') : F(areaF, d.parkArea), 'C', { fmt: '#,##0.0' });
+  put('D23:E23', '적용'); put('F23:H23', pt.mult > 1 ? `면적기준 ×${pt.mult}, 올림` : '큰 값, 끝수 올림', 'C', { sz: 9 }); put('I23:J23', d.basis.parkState === 'sure' ? null : '조례 확인필요', 'C', { sz: 9, shrink: true });
+  put('D24:H24', '소 계'); put('I24:J24', d.parkHousing === null ? NEED : F(pt.mult > 1 ? `ROUNDUP(ROUND(MAX(I21,ROUNDUP(ROUND(MAX(I22,${floorF}),6),0)*${pt.mult}),6),0)` : 'ROUNDUP(ROUND(MAX(I21:J22),6),0)', d.parkHousing), 'C', { fmt: CAR });
   put('K21:L23', plan(d.parkPlanHousing), 'C', { fmt: CAR }); put('K24:L24', d.parkPlanHousing === null ? null : F(`"(세대당 "&TEXT(K21/D${rt},"0.00")&"대)"`, `(세대당 ${(d.parkPlanHousing / d.N).toFixed(2)}대)`));
   const den = d.basis.den.v, shop = d.shopUp.v + d.shopDn.v;
   put('C25', '근린생활시설', 'H', { sz: 9 }); put('D25:E25', F('T25', shop), 'C', { fmt: '#,##0.00', shrink: true }); put('F25:H25', `1대/${den}㎡`);
@@ -142,7 +148,7 @@ export function buildWorkbook(inp, d, version) {
   d.audit.forEach((x) => line([x.name, Number(x.diff.toFixed(6)), x.ok ? '일치' : '불일치', '', '', '', '']));
   w2.addRow([]); line(['추정계수', '하한 ~ 기본 ~ 상한', '단위', '', '사업승인 완료 3개 단지 실적. 표본이 적어 초기 검토용', '', ''], true);
   Object.values(EST).forEach((x) => line([x.label, x.v.join(' ~ '), x.unit, '', '', '', '']));
-  w2.addRow([]); w2.addRow([`법령 확인일 ${LAW_CHECKED}, 조례 자료 확인일 ${d.basis.ordChecked || '없음'}. 인허가 접수 시점의 법령·조례·지구단위계획 지침을 다시 확인하십시오.`]); w2.addRow([`규모검토 V${version}  개발자 : 최감용`]);
+  w2.addRow([]); w2.addRow([`법령 확인일 ${LAW_CHECKED}, 조례 자료 확인일 ${d.basis.ordChecked || '없음'}, 주차장 조례 ${d.basis.park ? `${d.basis.park.name} ${d.basis.park.by || ''} (시행 ${d.basis.park.eff})` : '확인필요'}. 인허가 접수 시점의 법령·조례·지구단위계획 지침을 다시 확인하십시오.`]); w2.addRow([`규모검토 V${version}  개발자 : 최감용`]);
   w2.pageSetup = { orientation: 'landscape', paperSize: 8, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
   return wb;
 }
