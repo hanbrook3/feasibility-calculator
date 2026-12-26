@@ -174,9 +174,12 @@ export function calc(inp) {
   /* 법규 항목 */
   const officeReq = N >= 50 ? Math.min(100, 10 + (N - 50) * 0.05) : null;
   const commReq = N >= 100 ? (N < 1000 ? N * 2.5 : 500 + N * 2) * ((cf ?? 100) / 100) : null;
+  /* 조례 가감률을 모르면 강화 상한(125%)을 넘어야 적합, 완화 하한(75%)에 못 미쳐야 부적합이 확실하다 */
+  const commPlan = V(p.comm, '주민공동시설');
+  const commSt = (() => { const st = lower(commPlan, commReq); return cf !== null || st === 'need' ? st : lower(commPlan, commReq * 1.25) === 'ok' ? 'ok' : lower(commPlan, commReq * 0.75) === 'ng' ? 'ng' : 'hold'; })();
   const landReq = site > 0 && landLim.v ? (site * landLim.v) / 100 : null;
   const kinds = requiredFacilities(N), missing = kinds.filter((k) => !inp.fac?.[k]);
-  const pv = { office: V(p.office, '관리사무소'), comm: V(p.comm, '주민공동시설'), land: V(p.land, '조경면적'), roadW: V(p.roadW, '진입도로 폭') };
+  const pv = { office: V(p.office, '관리사무소'), comm: commPlan, land: V(p.land, '조경면적'), roadW: V(p.roadW, '진입도로 폭') };
   const f = (x, d = 2) => (x === null ? '' : x.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const wait = '세대 타입 입력 필요';
   const permit = inp.approval === '건축허가';
@@ -265,7 +268,7 @@ export function calc(inp) {
     { id: 'ev', name: '전기차 전용주차', law: 'ev', ...ev },
     { id: 'land', name: '조경면적', law: 'land', req: landReq === null ? '비율 입력 필요' : `${f(landReq)}㎡ 이상 (${landLim.v}%)`, reqSrc: landLim.src, plan: pv.land === null ? none() : given(pv.land), unit: '㎡', st: lower(pv.land, landReq) },
     { id: 'office', name: '관리사무소 등', law: 'office', req: !has ? wait : officeReq === null ? '50세대 미만' : `${f(officeReq)}㎡ 이상`, reqSrc: '법령', plan: pv.office === null ? none() : given(pv.office), unit: '㎡', st: has && officeReq === null ? 'na' : lower(pv.office, officeReq) },
-    { id: 'comm', name: '주민공동시설', law: 'comm', req: !has ? wait : commReq === null ? '100세대 미만' : `${f(commReq)}㎡ 이상`, reqSrc: cf === null ? '법령' : '조례', plan: pv.comm === null ? none() : given(pv.comm), unit: '㎡', st: has && commReq === null ? 'na' : lower(pv.comm, commReq), note: [cf === null && commReq !== null ? '조례 가감(4분의 1 범위) 여부 확인필요' : '', pv.comm !== null && commDn.src === '입력' && pv.comm > commUp.v + commDn.v + 1e-6 ? '계획면적이 부대복리시설 합계보다 큼. 실외 시설 부지면적 포함 여부 확인' : ''].filter(Boolean).join('. ') },
+    { id: 'comm', name: '주민공동시설', law: 'comm', req: !has ? wait : commReq === null ? '100세대 미만' : `${f(commReq)}㎡ 이상`, reqSrc: cf === null ? '법령' : '조례', plan: pv.comm === null ? none() : given(pv.comm), unit: '㎡', st: has && commReq === null ? 'na' : commSt, note: [cf === null && commReq !== null ? '조례로 4분의 1 범위에서 가감할 수 있어 확인필요' : '', pv.comm !== null && commDn.src === '입력' && pv.comm > commUp.v + commDn.v + 1e-6 ? '계획면적이 부대복리시설 합계보다 큼. 실외 시설 부지면적 포함 여부 확인' : ''].filter(Boolean).join('. ') },
     { id: 'kind', name: '필수 주민공동시설', law: 'commKind', req: !has ? wait : kinds.length ? kinds.join(', ') : '150세대 미만', reqSrc: '법령', plan: none(), unit: '', st: !has ? 'need' : !kinds.length ? 'na' : missing.length ? 'need' : 'ok', note: missing.length ? `미확인: ${missing.join(', ')}` : '' },
     { id: 'road', name: '진입도로 폭', law: 'road', req: has ? `${roadWidth(N)}m 이상` : wait, reqSrc: '법령', plan: pv.roadW === null ? none() : given(pv.roadW), unit: 'm', st: lower(pv.roadW, has ? roadWidth(N) : null) },
     { id: 'lift', name: '승용승강기', law: 'lift', ...lift },

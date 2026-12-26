@@ -104,7 +104,10 @@ test('조례나 적용 여부를 확인하지 못했으면 충분해 보여도 �
   const s = (sido, si, approval, park, o = {}) => chk(cars(sido, si, approval, [[84, 100]], { ...o, p: { park: String(park) } }), 'park').st;
   assert.equal(s('전남광주통합특별시', '북구', '사업계획승인', 500), 'hold');
   assert.equal(s('전남광주통합특별시', '북구', '사업계획승인', 500, { ordOk: true }), 'ok');
-  assert.equal(s('경상남도', '창녕군', '건축허가', 500), 'hold');
+  // 조례에 공동주택 기준이 없어 해석으로 계산하는 곳: 계획대수가 아무리 많아도 보류. 관할에 확인했으면 판정한다
+  for (const [a, b] of [['경상남도', '창녕군'], ['경상북도', '문경시'], ['충청남도', '부여군']]) {
+    assert.equal(s(a, b, '건축허가', 500), 'hold', b); assert.equal(s(a, b, '건축허가', 500, { ordOk: true }), 'ok', b);
+  }
   assert.equal(s('경기도', '파주시', '사업계획승인', 500), 'ok');
   assert.equal(s('제주특별자치도', '제주시', '사업계획승인', 500), 'ok');
   assert.equal(s('경기도', '파주시', '사업계획승인', 99), 'ng');
@@ -169,6 +172,11 @@ test('장애인전용·전기차 주차', () => {
   const e = (ev, park = '130') => chk(g({ p: { park, ev } }), 'ev').st; // 130×5%=6.5 → 7, 128×5%=6.4 → 6 (반올림)
   assert.deepEqual([e(''), e('6'), e('7'), e('5', '128'), e('6', '128')], ['need', 'ng', 'ok', 'ng', 'ok']);
   assert.ok(g({ evRatio: '3' }).errs.some((x) => /전기차/.test(x)));
+});
+test('주민공동시설: 조례 가감률을 모르면 가감 범위 안에서는 보류', () => {
+  const g = (comm, o = {}) => chk(calc(make({ types: T([84, 100]), ...o, p: { comm } })), 'comm').st; // 100세대 × 2.5 = 250㎡, 187.5~312.5
+  assert.deepEqual(['187', '187.5', '250', '312', '312.5'].map((x) => g(x)), ['ng', 'hold', 'hold', 'hold', 'ok']);
+  assert.deepEqual(['249', '250'].map((x) => g(x, { commFactor: '100' })), ['ng', 'ok']);
 });
 test('승강기: 계단실형·복도형·22층', () => {
   const l = (o, n = 100, ap = '사업계획승인') => chk(cars('경기도', '김포시', ap, [[84, n]], o), 'lift');
