@@ -2,6 +2,8 @@
 import ExcelJS from 'exceljs';
 import { LAW, LAW_CHECKED } from './law.js';
 import { EST } from './engine.js';
+import { gap, gate } from './gate.js';
+import { market, toSupply } from './market.js';
 import { groups } from './parking.js';
 import { FIN_CHECKED, NOT_INCLUDED, stdCost } from './finance.js';
 
@@ -16,7 +18,7 @@ const each = (ws, rng, fn) => {
   const [a, b = a] = rng.split(':'), p = ws.getCell(a), q = ws.getCell(b);
   for (let r = p.row; r <= q.row; r++) for (let c = p.col; c <= q.col; c++) fn(ws.getCell(r, c), r, c, p, q);
 };
-export function buildWorkbook(inp, d, version, m) {
+export function buildWorkbook(inp, d, version, m, g = gate(inp, d)) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('설계개요', { views: [{ showGridLines: false }] });
   const n = d.rows.length, r0 = 30, rt = r0 + n, end = rt + 1;
@@ -150,7 +152,7 @@ export function buildWorkbook(inp, d, version, m) {
   if (d.total.src === '추정' || d.bldg.src === '추정') { ws.getCell(`B${end}`).value = '※ 붉은 기울임 숫자는 추정값입니다. 인허가 도서에 쓰기 전에 실제 면적으로 바꾸십시오.'; ws.getCell(`B${end}`).font = { name: FB, size: 9, color: { argb: RED } }; }
   ws.pageSetup = { orientation: 'landscape', paperSize: 8, fitToPage: true, fitToWidth: 1, fitToHeight: 1, printArea: `A$2:X$${end}`, horizontalCentered: true, verticalCentered: true, margins: { left: 0.2362, right: 0.2362, top: 0.748, bottom: 0.748, header: 0.3, footer: 0.3 } };
 
-  if (m?.ready) financeSheet(wb, inp, d, m, r0, version);
+  if (m?.ready && g.open) financeSheet(wb, inp, d, m, r0, version, g);
 
   /* 검토내역: 판정과 근거 원문 */
   const w2 = wb.addWorksheet('검토내역');
@@ -158,7 +160,7 @@ export function buildWorkbook(inp, d, version, m) {
   const line = (v, h) => { const r = w2.addRow(v); r.eachCell({ includeEmpty: true }, (c) => { c.font = { name: FB, size: 10, bold: !!h }; c.alignment = { vertical: 'top', wrapText: true }; c.border = ['left', 'right', 'top', 'bottom'].reduce((s, x) => ({ ...s, [x]: { style: 'thin' } }), {}); if (h) c.fill = HDR; }); };
   line(['항목', '기준', '계획', '판정', '비고', '근거', '원문 (법제처 조회 문구 인용)'], true);
   const nf = (x) => x.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
-  d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, VERDICT[c.st], c.note || '', [c.ord && `${c.ord.law} ${c.ord.art} (시행 ${c.ord.eff})`, (g.text || !c.ord) && `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`].filter(Boolean).join('\n'), [c.ord?.text, g.text].filter(Boolean).join('\n') || '조례 원문 확인필요']); });
+  d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, VERDICT[c.st], [gap(c, d.site)?.text, c.note].filter(Boolean).join('. '), [c.ord && `${c.ord.law} ${c.ord.art} (시행 ${c.ord.eff})`, (g.text || !c.ord) && `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`].filter(Boolean).join('\n'), [c.ord?.text, g.text].filter(Boolean).join('\n') || '조례 원문 확인필요']); });
   w2.addRow([]); line(['법규 기준값', '적용값', '조례·법령 자동값', '구분', '확인 사항', '', '자동값의 근거'], true);
   d.basis.std.forEach((x) => line([x.label, x.v === null ? '-' : `${nf(x.v)}${x.unit}`, x.auto === null ? '-' : `${nf(x.auto)}${x.unit}`, x.own ? '직접 입력' : x.v === null ? (x.key === 'openRatio' && d.checks.find((c) => c.id === 'open').st === 'na' ? '대상 아님' : '확인필요') : x.law ? '자동(상위 기준)' : '자동', x.note, '', x.ref]));
   w2.addRow([]); line(['검산', '차이', '결과', '', '', '', ''], true);
@@ -171,7 +173,7 @@ export function buildWorkbook(inp, d, version, m) {
 }
 
 /* 사업수지: 노란 칸을 고치면 매출·사업비·이익·민감도가 함께 바뀐다. 면적은 설계개요 시트를 참조한다 */
-function financeSheet(wb, inp, d, m, r0, version) {
+function financeSheet(wb, inp, d, m, r0, version, g) {
   const ws = wb.addWorksheet('사업수지', { views: [{ showGridLines: false }] }), { x, R, v } = m, M = '#,##0.00_);[Red]\\(#,##0.00\\)', INP = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF9D9' } };
   [30, 16, 14, 16, 22, 16, 22, 21, 24].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
   const put = (a, val, o = {}) => { const c = ws.getCell(a); c.value = val; c.font = { name: FB, size: o.sz || 10, bold: !!o.b, ...(o.est ? { italic: true, color: { argb: RED } } : {}) }; c.alignment = { vertical: 'middle', horizontal: o.l ? 'left' : typeof val === 'string' ? 'center' : 'right', wrapText: !!o.w };
@@ -211,6 +213,7 @@ function financeSheet(wb, inp, d, m, r0, version) {
   put(`A${r}`, '분양가(아래로)와 공사비(옆으로)가 바뀔 때 이익(억원)', { b: 1, l: 1, free: 1 }); r += 1; const h = r; put(`A${h}`, '분양가 / 공사비', { h: 1, b: 1 }); m.sens.step.forEach((s, j) => put(`${'BCDEF'[j]}${h}`, s / 100, { h: 1, b: 1, f: '+0%;-0%;0%' }));
   m.sens.step.forEach((s, i) => { const q = h + 1 + i; put(`A${q}`, s / 100, { h: 1, b: 1, f: '+0%;-0%;0%' }); m.sens.step.forEach((_, j) => { const c = 'BCDEF'[j];
     put(`${c}${q}`, F(`${D('profit')}+${D('sale')}*$A${q}*(1-${B('sell')}/100-${B('school')}/100)-${D('build')}*${c}$${h}*(1+${B('reserve')}/100+${B('buildTax')}/100)`, m.sens.rows[i][j]), { f: M, est }); }); });
-  r = h + 7; [m.skipped.length ? `넣지 않은 비용: ${m.skipped.map(([k]) => k).join(', ')}. 이익이 실제보다 크게 나옵니다.` : '', NOT_INCLUDED, est ? '붉은 기울임 숫자는 추정 면적에 따른 값입니다.' : '', `세율·부담금 확인일 ${FIN_CHECKED}. 초기 검토용이며, 세액과 부담금은 관할 관청에 확인하십시오. 규모검토 V${version}  개발자 : 최감용`].filter(Boolean).forEach((s) => { ws.mergeCells(`A${r}:I${r}`); put(`A${r}`, s, { l: 1, w: 1, free: 1 }); ws.getRow(r).height = Math.ceil(s.length / 90) * 15 + 3; r += 1; });
+  const mk = market(inp.mk), mr = mk?.bands.filter((b) => b.med !== null);
+  r = h + 7; [g.ask.length ? `기준 확인이 끝나지 않은 항목 ${g.ask.length}건(${g.ask.map((c) => c.name).join(', ')})을 남긴 채 계산한 값입니다.` : '', mr?.length ? `주변 실거래 시세(참고): ${mr.map((b) => `${b.name} 중위값 전용 ㎡당 ${Math.round(b.med).toLocaleString('ko-KR')}만원, ${b.n}건, 이 계획의 전용률로 바꾸면 공급 3.3㎡당 ${Math.round(toSupply(b.med, d)).toLocaleString('ko-KR')}만원`).join('. ')}. 계약일 ${mk.from} ~ ${mk.to}. 출처 ${mk.src}, 자료를 넣은 때 ${mk.at}.${mk.cut ? ` 전체 ${mk.cut}건 중 일부만 들어 있음.` : ''}` : '', m.skipped.length ? `넣지 않은 비용: ${m.skipped.map(([k]) => k).join(', ')}. 이익이 실제보다 크게 나옵니다.` : '', NOT_INCLUDED, est ? '붉은 기울임 숫자는 추정 면적에 따른 값입니다.' : '', `세율·부담금 확인일 ${FIN_CHECKED}. 초기 검토용이며, 세액과 부담금은 관할 관청에 확인하십시오. 규모검토 V${version}  개발자 : 최감용`].filter(Boolean).forEach((s) => { ws.mergeCells(`A${r}:I${r}`); put(`A${r}`, s, { l: 1, w: 1, free: 1 }); ws.getRow(r).height = Math.ceil(s.length / 90) * 15 + 3; r += 1; });
   ws.pageSetup = { orientation: 'portrait', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } };
 }

@@ -2,7 +2,7 @@
    세율과 부담금만 법령·조례에서 자동으로 채우고, 직접 입력한 값(0 포함)을 먼저 쓴다. 금액 단위는 억원. */
 import { BLANK_F, num } from './engine.js';
 
-export const FIN_CHECKED = '2026-12-26';
+export const FIN_CHECKED = '2027-01-02';
 export const PY = 0.3025; // ㎡ → 평 (400/121㎡를 3.3㎡로 부르는 관행)
 
 /* 공공건설임대주택 표준건축비(국토교통부고시 제2023-64호, 천원/㎡): 층수 구간 × 전용 40 이하, 50 이하, 60 이하, 60 초과 */
@@ -34,7 +34,7 @@ export function transRule(sido, si, permit) {
   if (AREA[sido] ? !AREA[sido].split(' ').includes(si) : ['강원특별자치도', '제주특별자치도'].includes(sido)) return { rate: null, src: '대도시권 광역교통 관리에 관한 특별법 시행령 별표 1의 대도시권이 아님' };
   const r = RATE[sido];
   /* 조례가 주택건설사업(법 제11조의3제1항제2호)의 부과율만 조정한 곳에서 건축허가 복합건축물(제3호)은 영의 부과율을 쓴다 */
-  if (!r || (permit && r[2])) { const v = ['서울특별시', '인천광역시', '경기도'].includes(sido) ? 4 : 2; return { rate: [v, v, v], src: '대도시권 광역교통 관리에 관한 특별법 시행령 제16조의2제8항제2호 (시행 2026-12-03)', law: true }; }
+  if (!r || (permit && r[2])) { const v = ['서울특별시', '인천광역시', '경기도'].includes(sido) ? 4 : 2; return { rate: [v, v, v], src: '대도시권 광역교통 관리에 관한 특별법 시행령 제16조의2제8항제2호 (시행 2027-01-01)', law: true }; }
   return { rate: sido === '경상남도' && si.endsWith('군') ? [1, 1, 1] : r[0], src: r[1] };
 }
 
