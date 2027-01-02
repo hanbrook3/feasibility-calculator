@@ -8,7 +8,7 @@ import { MIN_N, market, parseDeals, toSupply } from './market.js';
 import { LAW, LAW_CHECKED } from './law.js';
 import { SIDO_SGG, newRegion } from './regions.js';
 import { SAMPLE } from './sample.js';
-import { VERDICT, buildWorkbook } from './excel.js';
+import { buildWorkbook, verdict } from './excel.js';
 
 const KEY = 'feas.v3';
 const nf = (x, d = 2) => (x === null || x === undefined ? '' : x.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -17,7 +17,7 @@ const fill = (x) => ({ ...clone(BLANK), ...x, ...newRegion(x.sido || '', x.si ||
 const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s?.list?.length) return { cur: s.cur, list: s.list.map((x) => ({ id: x.id, inp: fill(x.inp) })) }; } catch { /* 저장본이 없거나 깨졌으면 새로 시작 */ } return { cur: 1, list: [{ id: 1, inp: fill({}) }] }; };
 const save = (name, blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
 const stamp = () => { const t = new Date(); return `${t.getFullYear()}${String(t.getMonth() + 1).padStart(2, '0')}${String(t.getDate()).padStart(2, '0')}`; };
-const FOCUS = { height: 'height', bcr: 'a.bldg', far: 'farPlan', park: 'p.park', land: 'p.land', office: 'p.office', comm: 'p.comm', kind: 'fac', road: 'p.roadW', dis: 'p.dis', ev: 'p.ev', open: 'p.open', traffic: 'types', green: 'types' };
+const FOCUS = { height: 'height', sun: 'zone', bcr: 'a.bldg', far: 'farPlan', park: 'p.park', land: 'p.land', office: 'p.office', comm: 'p.comm', kind: 'fac', road: 'p.roadW', dis: 'p.dis', ev: 'p.ev', open: 'p.open', traffic: 'types', green: 'types' };
 const goto = (id) => { const el = document.getElementById(id); if (!el) return; el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el.focus({ preventScroll: true }); };
 
 /* 잉크 = 입력값, 연필 = 추정값 */
@@ -44,7 +44,7 @@ const isBad = (v) => String(v ?? '').trim() !== '' && !(Number(String(v).replace
 
 const E = (x) => nf(x, 1);
 function Gate({ G, cut, d, onOk, onOff, onOpen }) {
-  const names = (l) => l.map((c) => { const z = gap(c, d.site); return <li key={c.id}>{c.name}{z ? `: ${z.text}` : c.st === 'need' ? ': 입력 안 됨' : ': 판단 보류'}</li>; });
+  const names = (l) => l.map((c) => { const z = gap(c, d.site); return <li key={c.id}>{c.name}{z ? `: ${z.text}` : c.st === 'need' ? ': 입력 안 됨' : c.id === 'sun' ? ': 따로 확인' : ': 판단 보류'}</li>; });
   return <section className={`gate${G.open ? ' go' : ''}`} aria-label="다음 단계"><h3>다음 단계(사업수지): {G.open ? (G.acked ? `미확인 ${G.ask.length}건을 확인하고 진행` : '진행 가능') : '멈춤'}</h3>
     {d.errs.length > 0 && <p>입력 오류를 먼저 고치세요.</p>}
     {G.bad.length > 0 && <><p><b className="red">기준에 맞지 않는 항목 {G.bad.length}건.</b> 고쳐야 넘어갑니다.</p><ul>{names(G.bad)}</ul></>}
@@ -213,13 +213,14 @@ function App() {
       <section className="sheet" aria-label="검토 결과">
         <div className="title"><h2>{inp.name || '검토안'}</h2><p>{!d.N ? '세대 타입의 전용면적과 세대수를 넣으면 계산을 시작합니다.' : ng.length ? <b className="red">부적합 {ng.length}건: {ng.map((x) => x.name).join(', ')}</b> : left ? `아직 판정하지 못한 항목이 ${left}건 있습니다.` : held ? `부적합 항목은 없으나 판단을 보류한 항목이 ${held}건 있습니다. 비고의 확인필요 내용을 확인하세요.` : pencils.length ? '부적합 항목은 없으나 추정값이 섞여 있습니다.' : '모든 항목을 입력값으로 판정했고 부적합이 없습니다.'}</p></div>
         {m.ready && G.open && <p className="finsum"><button onClick={() => goto('finout')}>사업수지: {m.v.profit < 0 ? '손실' : '이익'} {E(Math.abs(m.v.profit))}억원, 매출 대비 {nf(m.v.margin, 1)}%{m.est ? ' (면적 추정)' : ''}{G.ask.length ? ` (미확인 ${G.ask.length}건)` : ''}</button></p>}
+        {d.warns.length > 0 && <ul className="errs warns" aria-label="입력값 경고">{d.warns.map((x) => <li key={x}>{x}</li>)}</ul>}
         {d.errs.length > 0 && <ul className="errs">{d.errs.map((x) => <li key={x}>{x}</li>)}</ul>}
         <table className="checks"><thead><tr><th>항목</th><th>기준</th><th>계획</th><th>판정</th></tr></thead><tbody>
           {d.checks.map((c) => { const L = LAW[c.law]; return [
             <tr key={c.id}><th scope="row"><button className="law" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>{c.name}</button></th>
               <td>{c.req}{c.reqSrc && c.reqSrc !== '없음' && <small> {c.reqSrc}</small>}{c.note && <small className="nl">{c.note}</small>}</td>
-              <td className="r">{['kind', 'green'].includes(c.id) ? '' : <Num x={c.plan} d={c.unit === '대' ? 0 : 2} unit={c.unit} range />}{((z) => z && <small className="gap">{z.text}</small>)(gap(c, d.site))}</td>
-              <td className="v">{c.st === 'need' ? <button className="stamp need" onClick={() => goto(c.id === 'lift' ? (!(d.up > 0) ? 'up' : inp.approval === '건축허가' || inp.coreType === '복도형' || +inp.p.stairs > 0 ? 'p.lift' : 'p.stairs') : c.id === 'far' && d.farLim.v ? 'site' : c.id === 'bcr' && !d.bcrLim.v ? 'bcrPlan' : c.id === 'land' && !d.landLim.v ? 'landPlanRatio' : !d.N ? 'types' : FOCUS[c.id])}>입력하기</button> : <span className={`stamp ${c.st}`}>{VERDICT[c.st]}</span>}</td></tr>,
+              <td className="r">{['kind', 'green', 'sun'].includes(c.id) ? '' : <Num x={c.plan} d={c.unit === '대' ? 0 : 2} unit={c.unit} range />}{((z) => z && <small className="gap">{z.text}</small>)(gap(c, d.site))}{c.near && <small className="gap">{c.near}</small>}</td>
+              <td className="v">{c.st === 'need' ? <button className="stamp need" onClick={() => goto(c.id === 'lift' ? (!(d.up > 0) ? 'up' : inp.approval === '건축허가' || inp.coreType === '복도형' || +inp.p.stairs > 0 ? 'p.lift' : 'p.stairs') : c.id === 'far' && d.farLim.v ? 'site' : c.id === 'bcr' && !d.bcrLim.v ? 'bcrPlan' : c.id === 'land' && !d.landLim.v ? 'landPlanRatio' : !d.N ? 'types' : FOCUS[c.id])}>입력하기</button> : <span className={`stamp ${c.near ? 'hold' : c.st}`}>{verdict(c)}</span>}</td></tr>,
             open === c.id && <tr key={c.id + 'l'} className="lawrow"><td colSpan={4}>{c.ord && <><b>{c.ord.law} {c.ord.art} (시행 {c.ord.eff})</b><blockquote>{c.ord.text}</blockquote></>}{(L.text || !c.ord) && <><b>{L.law} {L.art}{L.eff && ` (시행 ${L.eff})`}</b>{L.text ? <blockquote>{L.text}</blockquote> : <p>원문 확인필요</p>}</>}<p>요약: {L.brief}</p></td></tr>]; })}
         </tbody></table>
         {d.N > 0 && <Gate G={G} cut={cut} d={d} onOk={() => set('gateOk')(G.sign)} onOff={() => set('gateOk')('')} onOpen={() => add({ ...cut.inp, name: `${inp.name || '검토안'} (줄인 안)` }, '줄인 안을 새 검토안으로 열었습니다. 원래 안은 목록에 그대로 있습니다.')} />}
