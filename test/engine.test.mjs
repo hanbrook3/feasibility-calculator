@@ -61,6 +61,33 @@ test('추정 범위가 한도에 걸치면 판단을 보류하고, 입력이면 
   assert.equal(chk(d, 'far').st, 'ok');
   assert.equal(chk(calc(make({ types: T([84, 100], [59, 100]), a: FULL, farPlan: '201.9' })), 'far').st, 'ng');
 });
+test('일조·채광: 계산하지 않음을 항목으로 알린다', () => {
+  const st = (zone, o = {}) => chk(calc(make({ zone, types: T([84, 200]), a: { ...BLANK.a, ...FULL }, ...o })), 'sun');
+  for (const z of ['1종일반', '2종일반', '3종일반']) { assert.equal(st(z).st, 'hold'); assert.match(st(z).req, /정북일조, 채광/); }
+  assert.equal(st('준주거').st, 'hold'); assert.doesNotMatch(st('준주거').req, /정북/);
+  assert.match(st('기타').note, /일반상업/);
+  assert.equal(st('').st, 'need');
+  const shop = { types: [], a: { ...BLANK.a, shopUp: '300' } };
+  assert.equal(st('준주거', shop).st, 'na'); assert.match(st('2종일반', shop).req, /^정북일조 따로/);
+});
+test('서로 맞지 않는 입력값은 경고하고 적합으로 두지 않는다', () => {
+  const run = (a = {}, p = {}, types = T([84, 200])) => calc(make({ types, a: { ...BLANK.a, ...FULL, ...a }, p: { ...BLANK.p, ...p } }));
+  assert.deepEqual(run({}, { park: '300' }).warns, []);
+  const b = run({ bldg: '300' }); assert.match(b.warns[0], /건축면적/); assert.equal(chk(b, 'bcr').st, 'hold'); assert.equal(chk(b, 'far').st, 'hold');
+  const p = run({ parkDn: '100' }, { park: '300' }); assert.match(p.warns[0], /주차구획/); assert.equal(chk(p, 'park').st, 'hold');
+  assert.equal(run({ parkDn: '3750' }, { park: '300' }).warns.length, 0); assert.equal(run({ parkDn: '3749' }, { park: '300' }).warns.length, 1);
+  assert.equal(run({ parkDn: '0' }, { park: '300', parkUpCars: '300' }).warns.length, 0);
+  const c = run({ core: '1' }); assert.match(c.warns[0], /코어/); assert.equal(chk(c, 'far').st, 'hold');
+  const w = run({}, {}, T([84, 200, 84])); assert.ok(w.warns.some((x) => /벽체공용/.test(x))); assert.equal(chk(w, 'far').st, 'ng', '부적합은 경고가 있어도 그대로');
+  assert.match(calc(make({ types: T([84, 200]), height: '20', heightMax: '60' })).warns[0], /최고높이/);
+  assert.deepEqual(calc(make({ types: T([84, 200]) })).warns, [], '추정값에는 경고하지 않는다');
+});
+test('한도에 바짝 붙은 값은 재확인을 표시하고 판정은 바꾸지 않는다', () => {
+  const at = (bldg) => chk(calc(make({ up: '20', types: T([84, 200]), a: { ...BLANK.a, ...FULL, bldg } })), 'bcr');
+  assert.match(at('5999.995').near, /0\.005㎡ 남음/); assert.equal(at('5999.995').st, 'ok');
+  assert.match(at('6000').near, /여유 없음/); assert.ok(at('5995').near); assert.equal(at('5990').near, undefined);
+  assert.equal(at('6000.1').st, 'ng'); assert.equal(at('6000.1').near, undefined);
+});
 test('관리사무소·주민공동시설·진입도로 경계', () => {
   const r = (n) => { const d = calc(make({ types: T([84, n]) })); return [d.officeReq, d.commReq]; };
   assert.deepEqual(r(49), [null, null]); assert.deepEqual(r(50), [10, null]);
@@ -79,7 +106,7 @@ test('한도 우선순위: 지구단위계획 등 직접 입력 > 조례', () =>
   const o = calc(make({ ...b, farPlan: '' })); assert.equal(o.farLim.v, 230); assert.equal(o.farLim.src, '조례');
 });
 test('용적률: 공동주택이나 지구단위계획구역에 따로 정한 한도를 쓴다', () => {
-  const g = (sido, si, zone, far, o = {}) => calc(make({ sido, si, zone, farPlan: '', bcrPlan: '', types: T([84, 100]), site: '10000', up: '20', ...o, a: { ...BLANK.a, commUp: '0', core: String(far * 100 - 9100), bldg: '1000', ...o.a } }));
+  const g = (sido, si, zone, far, o = {}) => calc(make({ sido, si, zone, farPlan: '', bcrPlan: '', types: T([84, 100]), site: '10000', up: '20', ...o, a: { ...BLANK.a, commUp: String(Math.max(0, far * 100 - 11100)), core: '2000', bldg: '2000', ...o.a } }));
   const s = (...x) => { const d = g(...x); return [d.farLim.v, chk(d, 'far').st]; };
   // 김포 제3종: 공동주택 250, 지구단위계획구역 280, 정비사업 300. 조건을 모르면 보류
   assert.deepEqual([s('경기도', '김포시', '3종일반', 249), s('경기도', '김포시', '3종일반', 270), s('경기도', '김포시', '3종일반', 301)], [[250, 'ok'], [250, 'hold'], [250, 'ng']]);

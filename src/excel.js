@@ -13,6 +13,7 @@ const A4 = '#,##0.0000_);[Red]\\(#,##0.0000\\)', CAR = '#,##0\\ "대"', PCT = '0
 const COLW = { A: 3.55, B: 6.44, C: 10.11, D: 6.78, E: 4.66, F: 3, G: 9.78, H: 3.22, I: 6.78, J: 5.66, K: 12.66, L: 10.55, M: 2.33, N: 8.11, O: 15.22, P: 11.33, Q: 7.44, R: 5.55, S: 13.11, T: 6.78, U: 6.78, V: 6.78, W: 7.22, X: 3.44 };
 const NEED = '확인필요';
 export const VERDICT = { ok: '적합', ng: '부적합', est: '추정상 적합', hold: '판단 보류', need: '입력 필요', duty: '대상', na: '해당 없음' };
+export const verdict = (c) => (c.near ? '적합(재확인)' : c.id === 'sun' && c.st === 'hold' ? '따로 확인' : VERDICT[c.st]);
 
 const each = (ws, rng, fn) => {
   const [a, b = a] = rng.split(':'), p = ws.getCell(a), q = ws.getCell(b);
@@ -160,7 +161,8 @@ export function buildWorkbook(inp, d, version, m, g = gate(inp, d)) {
   const line = (v, h) => { const r = w2.addRow(v); r.eachCell({ includeEmpty: true }, (c) => { c.font = { name: FB, size: 10, bold: !!h }; c.alignment = { vertical: 'top', wrapText: true }; c.border = ['left', 'right', 'top', 'bottom'].reduce((s, x) => ({ ...s, [x]: { style: 'thin' } }), {}); if (h) c.fill = HDR; }); };
   line(['항목', '기준', '계획', '판정', '비고', '근거', '원문 (법제처 조회 문구 인용)'], true);
   const nf = (x) => x.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
-  d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, VERDICT[c.st], [gap(c, d.site)?.text, c.note].filter(Boolean).join('. '), [c.ord && `${c.ord.law} ${c.ord.art} (시행 ${c.ord.eff})`, (g.text || !c.ord) && `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`].filter(Boolean).join('\n'), [c.ord?.text, g.text].filter(Boolean).join('\n') || '조례 원문 확인필요']); });
+  d.warns.forEach((x) => line(['입력값 경고', '', '', '확인필요', x, '', '']));
+  d.checks.forEach((c) => { const g = LAW[c.law], x = c.plan; line([c.name, `${c.req}${c.reqSrc && c.reqSrc !== '없음' ? ` [${c.reqSrc}]` : ''}`, x.v === null ? '-' : x.src === '추정' ? `추정 ${nf(x.v)}${c.unit} (${nf(x.lo)}~${nf(x.hi)})` : nf(x.v) + c.unit, verdict(c), [gap(c, d.site)?.text, c.near, c.note].filter(Boolean).join('. '), [c.ord && `${c.ord.law} ${c.ord.art} (시행 ${c.ord.eff})`, (g.text || !c.ord) && `${g.law} ${g.art}${g.eff ? ` (시행 ${g.eff})` : ''}`].filter(Boolean).join('\n'), [c.ord?.text, g.text].filter(Boolean).join('\n') || '조례 원문 확인필요']); });
   w2.addRow([]); line(['법규 기준값', '적용값', '조례·법령 자동값', '구분', '확인 사항', '', '자동값의 근거'], true);
   d.basis.std.forEach((x) => line([x.label, x.v === null ? '-' : `${nf(x.v)}${x.unit}`, x.auto === null ? '-' : `${nf(x.auto)}${x.unit}`, x.own ? '직접 입력' : x.v === null ? (x.key === 'openRatio' && d.checks.find((c) => c.id === 'open').st === 'na' ? '대상 아님' : '확인필요') : x.law ? '자동(상위 기준)' : '자동', x.note, '', x.ref]));
   w2.addRow([]); line(['검산', '차이', '결과', '', '', '', ''], true);
