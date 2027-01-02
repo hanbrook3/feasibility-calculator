@@ -46,9 +46,13 @@ test('법정주차: 면적기준과 세대기준 중 큰 값, 끝수 올림', ()
   assert.equal(calc(make({ types: T([60, 10]) })).parkHousing, 7);
   assert.equal(ceil(0.7 * 10 + 1e-12), 7);
 });
-test('근생 주차: 1대 미만 0, 0.5 이상 올림 (별표 1 비고 제6호)', () => {
+test('근생 주차: 주택과 합한 총대수가 1대 이상이면 0.5대부터 1대 (별표 1 비고 제6호, 해석례 15-0777)', () => {
   const s = (a) => calc(make({ types: T([84, 100]), shopDenom: '100', a: { shopUp: String(a) } })).parkShop;
-  assert.deepEqual([s(99), s(100), s(149), s(150), s(249)], [0, 1, 1, 2, 2]);
+  assert.deepEqual([s(0), s(49), s(50), s(99), s(100), s(149), s(150), s(249)], [0, 0, 1, 1, 1, 1, 2, 2]);
+  // 서울 건축허가: 주택 7대 + 근생 0.5대 이상 = 8대
+  const d = (a) => calc(make({ sido: '서울특별시', si: '종로구', approval: '건축허가', shopDenom: '', types: T([65, 7]), a: { shopUp: String(a) } }));
+  assert.deepEqual([66, 67, 133, 134].map((a) => [d(a).parkHousing, d(a).parkShop, d(a).parkLegal]), [[7, 0, 7], [7, 1, 8], [7, 1, 8], [7, 1, 8]]);
+  assert.match(chk(d(67), 'park').note, /15-0777/); assert.doesNotMatch(chk(d(134), 'park').note, /15-0777/);
 });
 test('추정 범위가 한도에 걸치면 판단을 보류하고, 입력이면 경계값까지 적합', () => {
   const h = calc(make({ types: T([84, 200, 7]), farPlan: '225' }));

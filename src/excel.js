@@ -94,7 +94,7 @@ export function buildWorkbook(inp, d, version, m, g = gate(inp, d)) {
   put('K21:L23', plan(d.parkPlanHousing), 'C', { fmt: CAR }); put('K24:L24', d.parkPlanHousing === null ? null : F(`"(세대당 "&TEXT(K21/D${rt},"0.00")&"대)"`, `(세대당 ${(d.parkPlanHousing / d.N).toFixed(2)}대)`));
   const den = d.basis.den.v, shop = d.shopUp.v + d.shopDn.v;
   put('C25', '근린생활시설', 'H', { sz: 9 }); put('D25:E25', F('T25', shop), 'C', { fmt: '#,##0.00', shrink: true }); put('F25:H25', `1대/${den}㎡`);
-  put('I25:J25', F(`IF(D25/${den}<1,0,ROUND(D25/${den},0))`, d.parkShop), 'C', { fmt: CAR }); put('K25:L25', d.parkPlanShop ?? (shop ? NEED : 0), 'C', { fmt: CAR });
+  put('I25:J25', F(`IF(AND(D${rt}=0,D25/${den}<1),0,ROUND(D25/${den},0))`, d.parkShop), 'C', { fmt: CAR }); put('K25:L25', d.parkPlanShop ?? (shop ? NEED : 0), 'C', { fmt: CAR });
   put('C26', '합계', 'H'); put('D26:H26', null); put('I26:J26', d.parkLegal === null ? NEED : F('I24+I25', d.parkLegal), 'C', { fmt: CAR }); put('K26:L26', d.parkPlan === null ? NEED : F('SUM(K21,K25)', d.parkPlan), 'C', { fmt: CAR });
 
   /* 부대복리시설 개요 */
